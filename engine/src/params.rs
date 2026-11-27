@@ -131,6 +131,9 @@ params! {
     // close cut (HxCorr 0) beat close cuts on a large correction (25, 40).
     HxMargin = "HxMargin", 10, 0, 100, 5;
     HxCorr = "HxCorr", 0, 0, 120, 8;
+    // Null move: one ply less reduction when the eval correction is
+    // -CorrNmpR (cp) or lower.
+    CorrNmpR = "CorrNmpR", 40, 10, 120, 8;
     RfpDepth = "RfpDepth", 7, 3, 12, 1;
     // Null move needs static_eval >= beta - NmpDepthMul * depth + NmpMarginBase.
     NmpDepthMul = "NmpDepthMul", 24, 0, 60, 3;
@@ -321,6 +324,7 @@ params! {
     UseRfpPidx = "UseRfpPidx", 0, 0, 1, 0;
     UseUncRfp = "UseUncRfp", 1, 0, 1, 0;
     UseHorizonExt = "UseHorizonExt", 1, 0, 1, 0;
+    UseCorrNmpR = "UseCorrNmpR", 1, 0, 1, 0;
     // No null-move pruning at a node whose beta is a draw score (0, or +-1
     // with UseDrawJitter): the side to move would claim the draw.
     UseNmpDrawGuard = "UseNmpDrawGuard", 1, 0, 1, 0;
