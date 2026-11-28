@@ -2690,6 +2690,24 @@ impl Searcher {
         if in_check && legal == 0 {
             return -MATE + ply as i32;
         }
+        // A fail low that came close to alpha has only tried captures: a
+        // quiet move raises alpha often enough to be worth one real ply.
+        if !pv_node
+            && !in_check
+            && best <= alpha
+            && alpha - best < tp(P::FlMargin)
+            && (horizon || on(P::FlDeep))
+            && !self.hx_block
+            && best.abs() < MATE_BOUND
+        {
+            let saved = self.no_nmp_ply;
+            self.no_nmp_ply = ply;
+            self.hx_block = true;
+            let v = self.negamax(pos, alpha, alpha + 1, 1, ply, false);
+            self.hx_block = false;
+            self.no_nmp_ply = saved;
+            return if self.stopped { 0 } else { v };
+        }
         let bound = if best >= beta {
             BOUND_LOWER
         } else if alpha > orig_alpha {

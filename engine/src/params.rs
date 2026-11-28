@@ -131,6 +131,11 @@ params! {
     // close cut (HxCorr 0) beat close cuts on a large correction (25, 40).
     HxMargin = "HxMargin", 10, 0, 100, 5;
     HxCorr = "HxCorr", 0, 0, 120, 8;
+    // The mirror case: a quiescence fail low less than FlMargin (cp) below
+    // alpha is searched at depth 1 instead; at the main search's horizon
+    // only, or at any quiescence node with FlDeep set.
+    FlMargin = "FlMargin", 10, 0, 100, 5;
+    FlDeep = "FlDeep", 0, 0, 1, 0;
     RfpDepth = "RfpDepth", 7, 3, 12, 1;
     // Null move needs static_eval >= beta - NmpDepthMul * depth + NmpMarginBase.
     NmpDepthMul = "NmpDepthMul", 24, 0, 60, 3;
