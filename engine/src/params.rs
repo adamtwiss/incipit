@@ -43,6 +43,9 @@ params! {
     // RFP margin taken off at an improving node (cp), sized separately from
     // the per-depth margin RfpMargin.
     RfpImp = "RfpImp", 51, 0, 150, 6;
+    // Extra RFP margin (cp) when the opponent's last move improved their
+    // static eval (static_eval + stack[ply - 1].static_eval < 0).
+    RfpOppImp = "RfpOppImp", 20, 0, 100, 5;
     // An RFP cut returns this percentage of the way from beta to the eval
     // (50: the midpoint).
     RfpBlendPct = "RfpBlendPct", 42, 0, 100, 5;
@@ -327,6 +330,8 @@ params! {
     // Negative extension (-1) for a non-singular TT move at an expected cut
     // node even when tt_score < beta.
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
+    // Extra RFP margin when the opponent's last move improved their static eval.
+    UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
