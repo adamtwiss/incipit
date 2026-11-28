@@ -35,13 +35,30 @@ fn th(threats: u64, from: usize, to: usize) -> usize {
     }
 }
 
+/// Threat history bucket for a single move, without building the full enemy
+/// attack map (matches `th(pos.attacks_by(pos.stm ^ 1), mfrom(m), mto(m))`).
+#[inline(always)]
+fn move_th(pos: &Position, m: Move) -> usize {
+    if !on(P::UseThreatHist) {
+        return 0;
+    }
+    let them = pos.stm ^ 1;
+    let occ = pos.occ();
+    let f = pos.attacked_occ(mfrom(m), them, occ) as usize;
+    if on(P::UseThreatHist2) {
+        f | ((pos.attacked_occ(mto(m), them, occ) as usize) << 1)
+    } else {
+        f
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Frame {
     static_eval: i32,
-    threats: u64,    // squares the opponent attacks at this ply
     cont_idx: usize, // piece*64+to of the move made at this ply
     excluded: Move,
     mv: Move,
+    mv_th: u8, // threat history bucket of the quiet move made at this ply
     // A static eval the parent computed for this ply's node (child-eval LMR):
     // the node's hash, its raw and corrected eval.
     pre_key: u64,
@@ -1523,12 +1540,7 @@ impl Searcher {
                 if tt_score >= beta && tt_move != 0 && !is_noisy(tt_move) {
                     // reward quiet tt move causing cutoff
                     let bonus = (tp(P::HistMul) * depth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
-                    let threats = pos.attacks_by(pos.stm ^ 1);
-                    upd(
-                        &mut self.hist[pos.stm][th(threats, mfrom(tt_move), mto(tt_move))][mfrom(tt_move)]
-                            [mto(tt_move)],
-                        bonus,
-                    );
+                    upd(&mut self.hist[pos.stm][move_th(pos, tt_move)][mfrom(tt_move)][mto(tt_move)], bonus);
                 }
                 self.stats.tt_cutoffs += 1;
                 return tt_score;
@@ -1829,16 +1841,18 @@ impl Searcher {
         let mut list = MoveList::new();
         let mut scores = Stack256::<i32>::new();
         let us = pos.stm;
-        let threats = pos.attacks_by(pos.stm ^ 1);
-        self.stack[ply].threats = threats;
+        // Enemy attack map, built lazily on entering STAGE_QUIET (always
+        // non-zero once built because the enemy king attacks at least 3 squares).
+        let mut threats = 0u64;
         let killers = if on(P::UseKillers) { self.killers[ply] } else { [0, 0] };
         // Moves come in stages: the TT move, the noisy moves, the quiets,
         // each generated and scored when the stage before is used up, so a
         // node that cuts on the TT move or a capture never generates or
-        // scores its quiets. The order is the usual one: good captures,
-        // killers, quiets by history, losing captures and underpromotions
-        // last; so the quiets are generated as soon as only losing captures
-        // (negative scores) remain in the noisy stage.
+        // scores its quiets (or builds the enemy attack / check-square maps).
+        // The order is the usual one: good captures, killers, quiets by
+        // history, losing captures and underpromotions last; so the quiets are
+        // generated as soon as only losing captures (negative scores) remain in
+        // the noisy stage.
         const STAGE_TT: u8 = 0;
         const STAGE_NOISY: u8 = 1;
         const STAGE_QUIET: u8 = 2;
@@ -1849,7 +1863,7 @@ impl Searcher {
         } else {
             stage = STAGE_NOISY;
             pos.gen(&mut list, GEN_NOISY | GEN_UNDERPROMO);
-            self.score_moves(pos, list.as_slice(), &mut scores, 0, killers, prev1, prev2, prev4, prev6, threats);
+            self.score_noisy(pos, list.as_slice(), &mut scores);
         }
         let mut best_score = -INF;
         let mut best_move = 0;
@@ -1879,25 +1893,13 @@ impl Searcher {
                 }
                 stage += 1;
                 if stage == STAGE_NOISY {
-                    n = self.gen_stage(
-                        pos,
-                        &mut list,
-                        &mut scores,
-                        GEN_NOISY | GEN_UNDERPROMO,
-                        tt_move,
-                        killers,
-                        prev1,
-                        prev2,
-                        prev4,
-                        prev6,
-                        threats,
-                    );
+                    n = self.gen_noisy(pos, &mut list, &mut scores, tt_move);
                 } else if !skip_quiets {
-                    n = self.gen_stage(
+                    threats = pos.attacks_by(us ^ 1);
+                    n = self.gen_quiets(
                         pos,
                         &mut list,
                         &mut scores,
-                        GEN_QUIET,
                         tt_move,
                         killers,
                         prev1,
@@ -1935,11 +1937,11 @@ impl Searcher {
                     scores.as_mut_slice().swap(i, from);
                     stage = STAGE_QUIET;
                     if !skip_quiets {
-                        n = self.gen_stage(
+                        threats = pos.attacks_by(us ^ 1);
+                        n = self.gen_quiets(
                             pos,
                             &mut list,
                             &mut scores,
-                            GEN_QUIET,
                             tt_move,
                             killers,
                             prev1,
@@ -1953,7 +1955,7 @@ impl Searcher {
                 }
                 if scores[i] >= (1 << 28) && !pos.see_ge(list[i], tp(P::GoodCaptureSee), &see_vals()) {
                     // A losing capture after all: it goes behind the quiets
-                    // (score_moves). The pick is undone so the list keeps
+                    // (score_noisy). The pick is undone so the list keeps
                     // its generation order, and the pick runs again.
                     list.as_mut_slice().swap(i, from);
                     scores.as_mut_slice().swap(i, from);
@@ -1979,12 +1981,16 @@ impl Searcher {
             // TT/killer priority is an ordering bonus, not a history value.
             // Other quiets already carry their history in the ordering score,
             // with the gain history's share, which is for ordering only.
+            // On the very first legal move (legal == 0, best_score == -INF),
+            // neither pruning nor LMR reads hist_score.
             let hist_score = if !quiet {
                 0
             } else if mscore < (1 << 27) {
                 mscore - self.gain_order(pos, m)
-            } else {
+            } else if legal > 0 {
                 self.quiet_history(pos, m, [prev1, prev2, prev4, prev6], threats)
+            } else {
+                0
             };
             if !root && best_score > -MATE_BOUND && pos.has_non_pawns(us) {
                 if quiet {
@@ -2102,6 +2108,10 @@ impl Searcher {
             self.stack[ply].mv = m;
             self.stack[ply].cont_idx = pc * 64 + mto(m);
             self.stack[ply].midx = legal;
+            if quiet {
+                self.stack[ply].mv_th =
+                    if threats != 0 { th(threats, mfrom(m), mto(m)) as u8 } else { move_th(pos, m) as u8 };
+            }
             self.gain_par[ply + 1] =
                 if quiet && static_eval != -INF { Some((pc as u8, mto(m) as u8, static_eval)) } else { None };
             self.hash_hist.push(pos.hash);
@@ -2263,9 +2273,15 @@ impl Searcher {
                     self.killers[ply][1] = self.killers[ply][0];
                     self.killers[ply][0] = m;
                 }
-                self.update_quiet(pos, m, bonus, prev1, prev2, prev4, prev6, threats);
-                for k in 0..nq {
-                    self.update_quiet(pos, quiets[k], -bonus, prev1, prev2, prev4, prev6, threats);
+                if threats == 0 {
+                    // STAGE_TT quiet cutoff: nq == 0, mv_th was computed before searching m.
+                    debug_assert_eq!(nq, 0);
+                    self.update_quiet_th(pos, m, self.stack[ply].mv_th as usize, bonus, prev1, prev2, prev4, prev6);
+                } else {
+                    self.update_quiet(pos, m, bonus, prev1, prev2, prev4, prev6, threats);
+                    for k in 0..nq {
+                        self.update_quiet(pos, quiets[k], -bonus, prev1, prev2, prev4, prev6, threats);
+                    }
                 }
             } else {
                 let pc = pos.board[mfrom(m)] as usize;
@@ -2286,8 +2302,8 @@ impl Searcher {
                 let bonus = bonus * tp(P::PriorBonusPct) / 100;
                 let prev3 = if ply >= 3 { self.stack[ply - 3].cont_idx } else { 0 };
                 let prev5 = if ply >= 5 { self.stack[ply - 5].cont_idx } else { 0 };
-                let pt = self.stack[ply - 1].threats;
-                upd(&mut self.hist[pos.stm ^ 1][th(pt, mfrom(pm), mto(pm))][mfrom(pm)][mto(pm)], bonus);
+                let pt = self.stack[ply - 1].mv_th as usize;
+                upd(&mut self.hist[pos.stm ^ 1][pt][mfrom(pm)][mto(pm)], bonus);
                 // Its continuation entries, as seen from the opponent's node: their
                 // previous moves were ours at ply-2, -3 (theirs) and -5.
                 if prev2 != 0 {
@@ -2349,9 +2365,25 @@ impl Searcher {
         prev6: usize,
         threats: u64,
     ) {
+        self.update_quiet_th(pos, m, th(threats, mfrom(m), mto(m)), bonus, prev1, prev2, prev4, prev6);
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn update_quiet_th(
+        &mut self,
+        pos: &Position,
+        m: Move,
+        th_idx: usize,
+        bonus: i32,
+        prev1: usize,
+        prev2: usize,
+        prev4: usize,
+        prev6: usize,
+    ) {
         let pc = pos.board[mfrom(m)] as usize;
         let ci = pc * 64 + mto(m);
-        upd(&mut self.hist[pos.stm][th(threats, mfrom(m), mto(m))][mfrom(m)][mto(m)], bonus);
+        upd(&mut self.hist[pos.stm][th_idx][mfrom(m)][mto(m)], bonus);
         if prev1 != 0 {
             upd_shared(&self.sh.cont[prev1][ci], bonus);
         }
@@ -2366,18 +2398,32 @@ impl Searcher {
         }
     }
 
-    /// Appends the moves of the kinds `want` (all but the TT move) to the
-    /// list, scored; returns the new length. The list has not been
-    /// compacted (that only happens in the last stage), so every entry up
-    /// to its length is scored.
+    /// Appends noisy moves and underpromotions (excluding the TT move) to the
+    /// list, scored without building enemy-attack or check-square maps.
+    #[inline]
+    fn gen_noisy(&self, pos: &Position, list: &mut MoveList, scores: &mut Stack256<i32>, tt_move: Move) -> usize {
+        let old = list.len();
+        debug_assert_eq!(scores.len(), old);
+        let mut tmp = MoveList::new();
+        pos.gen(&mut tmp, GEN_NOISY | GEN_UNDERPROMO);
+        for k in 0..tmp.len() {
+            if tmp[k] != tt_move {
+                list.push(tmp[k]);
+            }
+        }
+        let n = list.len();
+        self.score_noisy(pos, &list.as_slice()[old..n], scores);
+        n
+    }
+
+    /// Appends quiet moves (excluding the TT move) to the list, scored.
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    fn gen_stage(
+    fn gen_quiets(
         &self,
         pos: &Position,
         list: &mut MoveList,
         scores: &mut Stack256<i32>,
-        want: u8,
         tt_move: Move,
         killers: [Move; 2],
         prev1: usize,
@@ -2389,14 +2435,14 @@ impl Searcher {
         let old = list.len();
         debug_assert_eq!(scores.len(), old);
         let mut tmp = MoveList::new();
-        pos.gen(&mut tmp, want);
+        pos.gen(&mut tmp, GEN_QUIET);
         for k in 0..tmp.len() {
             if tmp[k] != tt_move {
                 list.push(tmp[k]);
             }
         }
         let n = list.len();
-        self.score_moves(pos, &list.as_slice()[old..n], scores, tt_move, killers, prev1, prev2, prev4, prev6, threats);
+        self.score_quiets(pos, &list.as_slice()[old..n], scores, killers, prev1, prev2, prev4, prev6, threats);
         n
     }
 
@@ -2440,13 +2486,36 @@ impl Searcher {
     }
 
     #[inline]
+    fn score_noisy(&self, pos: &Position, moves: &[Move], scores: &mut Stack256<i32>) {
+        for &m in moves {
+            let ct = pos.captured_type(m);
+            let pc = pos.board[mfrom(m)] as usize;
+            let base = see_vals()[ct.min(5)] * 16 * (ct < 6) as i32
+                + if is_promo(m) && promo_pt(m) == QUEEN { 8000 } else { 0 }
+                + self.capt[pc][mto(m)][ct] as i32 / tp(P::CapOrdDiv);
+            let score = if is_promo(m) && promo_pt(m) != QUEEN {
+                // Underpromotions last: the queen promotion of the same
+                // pawn is nearly always at least as good, and a negative
+                // score lets them be reduced like losing captures.
+                -(1 << 29) + base
+            } else {
+                // Scored as a good capture; the move loop runs the
+                // exchange evaluation when the move is picked and
+                // demotes a losing one by 1 << 29, so captures that are
+                // never reached are never evaluated.
+                (1 << 28) + base
+            };
+            scores.push(score);
+        }
+    }
+
+    #[inline]
     #[allow(clippy::too_many_arguments)]
-    fn score_moves(
+    fn score_quiets(
         &self,
         pos: &Position,
         moves: &[Move],
         scores: &mut Stack256<i32>,
-        tt_move: Move,
         killers: [Move; 2],
         prev1: usize,
         prev2: usize,
@@ -2468,27 +2537,7 @@ impl Searcher {
             [0; 6]
         };
         for &m in moves {
-            let score = if m == tt_move {
-                1 << 30
-            } else if is_noisy(m) {
-                let ct = pos.captured_type(m);
-                let pc = pos.board[mfrom(m)] as usize;
-                let base = see_vals()[ct.min(5)] * 16 * (ct < 6) as i32
-                    + if is_promo(m) && promo_pt(m) == QUEEN { 8000 } else { 0 }
-                    + self.capt[pc][mto(m)][ct] as i32 / tp(P::CapOrdDiv);
-                if is_promo(m) && promo_pt(m) != QUEEN {
-                    // Underpromotions last: the queen promotion of the same
-                    // pawn is nearly always at least as good, and a negative
-                    // score lets them be reduced like losing captures.
-                    -(1 << 29) + base
-                } else {
-                    // Scored as a good capture; the move loop runs the
-                    // exchange evaluation when the move is picked and
-                    // demotes a losing one by 1 << 29, so captures that are
-                    // never reached are never evaluated.
-                    (1 << 28) + base
-                }
-            } else if m == killers[0] {
+            let score = if m == killers[0] {
                 (1 << 27) + 2
             } else if m == killers[1] {
                 (1 << 27) + 1
@@ -2612,11 +2661,9 @@ impl Searcher {
         }
         let mut list = MoveList::new();
         pos.gen_moves(&mut list, !in_check);
-        // Quiet moves are only generated in check: they are ordered by the
-        // history of their own threat bucket, as the main search writes it
-        // (a king in check always leaves an attacked square, so bucket 0
-        // held another kind of move's history).
-        let threats = if in_check { pos.attacks_by(pos.stm ^ 1) } else { 0 };
+        // Quiet moves are only generated in check: build the enemy attack map
+        // lazily only if there is a non-TT quiet evasion to score.
+        let mut threats = 0u64;
         let mut scores = Stack256::<i32>::new();
         for &m in list.as_slice() {
             let score = if m == tt_move {
@@ -2627,6 +2674,9 @@ impl Searcher {
                 (1 << 20) + see_vals()[ct.min(5)] * 16 * (ct < 6) as i32 - see_vals()[pc_type(pc as u8)]
                     + if is_promo(m) { 8000 } else { 0 }
             } else {
+                if threats == 0 {
+                    threats = pos.attacks_by(pos.stm ^ 1);
+                }
                 self.hist[pos.stm][th(threats, mfrom(m), mto(m))][mfrom(m)][mto(m)] as i32
             };
             scores.push(score);
@@ -2855,6 +2905,30 @@ mod tests {
         assert!(wdl_ab(&end).0 > a + 50.0);
         for s in [MATE - 3, -(MATE - 4), TB_WIN - 10, -(TB_WIN - 10)] {
             assert_eq!(score_str(s, &pos), score_str_raw(s));
+        }
+    }
+
+    /// `move_th` (pointwise attack lookup) must match `th(pos.attacks_by(..))`
+    /// for every pseudo-legal move in varied positions.
+    #[test]
+    fn move_th_matches_attacks_by() {
+        crate::attacks::init();
+        for fen in [
+            START_FEN,
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",
+            "2b2r1k/rp1nq1pp/p1p5/3p1p2/1PPP1Nn1/P2BP3/3N1P1P/R2QK1R1 w Q - 2 16",
+        ] {
+            let pos = Position::from_fen(fen).unwrap();
+            let threats = pos.attacks_by(pos.stm ^ 1);
+            assert_ne!(threats, 0);
+            let mut list = MoveList::new();
+            pos.gen_moves(&mut list, false);
+            for i in 0..list.len() {
+                let m = list[i];
+                assert_eq!(move_th(&pos, m), th(threats, mfrom(m), mto(m)), "{fen} {}", pos.move_uci(m));
+            }
         }
     }
 }

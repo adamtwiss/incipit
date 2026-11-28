@@ -478,7 +478,7 @@ impl Position {
     }
 
     #[inline(always)]
-    fn attacked_occ(&self, sq: usize, by: usize, occ: u64) -> bool {
+    pub fn attacked_occ(&self, sq: usize, by: usize, occ: u64) -> bool {
         (pawn_attacks(by ^ 1, sq) & self.pcs(by, PAWN)) != 0
             || (knight_attacks(sq) & self.pcs(by, KNIGHT)) != 0
             || (king_attacks(sq) & self.pcs(by, KING)) != 0
