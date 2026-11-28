@@ -258,6 +258,9 @@ pub struct PonderTm {
     /// Last printed info line: depth, seldepth, score, PV (repeated before
     /// bestmove after a ponder hit, so GUIs record this move's search).
     pub last_info: (i32, usize, i32, String),
+    /// The search saw the ponder hit at its last check before returning and
+    /// repeated the info line itself if needed; else the UCI thread does it.
+    pub hit_seen: bool,
     /// Running average of our own clock spend / base soft limit this game
     /// (budget feedback; 1.0 at the start of a game).
     pub spend_avg: f64,
@@ -578,6 +581,7 @@ impl Searcher {
                 root_fail_low: false,
                 last_pv2: (0, 0),
                 last_info: (0, 0, 0, String::new()),
+                hit_seen: false,
                 spend_avg: 1.0,
                 ponder_seen: false,
             }),
@@ -760,9 +764,24 @@ impl Searcher {
         self.nodes + self.helper_slots.iter().map(|c| c.nodes.load(Ordering::Relaxed)).sum::<u64>()
     }
 
+    /// Why a stopped search stopped, for the TmLog line.
+    fn stop_reason(&self, lim: &Limits) -> &'static str {
+        if self.stop_flag.load(Ordering::Relaxed) {
+            "stop"
+        } else if lim.nodes.is_some_and(|n| self.total_nodes() >= n) {
+            "nodes"
+        } else if self.pt.pondering {
+            "ponder"
+        } else {
+            "hard"
+        }
+    }
+
     #[inline(always)]
     fn check_time(&mut self) {
-        if self.root_depth <= 1 {
+        // The main thread always finishes depth 1 so it has a move to play;
+        // helpers (odd ones search depth 2 there) stop whenever asked.
+        if self.root_depth <= 1 && self.thread_id == 0 {
             return;
         }
         if self.stop_flag.load(Ordering::Relaxed) {
@@ -1020,6 +1039,7 @@ impl Searcher {
         self.acc[0].refresh(root);
         self.lazy[0] = LazyAcc { pos: *root, m: 0, state: ACC_DONE };
         self.pt.last_info.0 = 0;
+        self.pt.hit_seen = false;
         self.root_pos = *root;
         for r in self.root_node_counts.iter_mut() {
             *r = [0; 64];
@@ -1080,6 +1100,9 @@ impl Searcher {
                             root.move_uci(m)
                         );
                     }
+                    // For the repeat after a ponder hit.
+                    self.pt.last_info = (1, 0, s, format!(" {}", root.move_uci(m)));
+                    self.pt.hit_seen = false;
                     return (m, s);
                 }
                 if t.keep.len() < root_moves {
@@ -1146,15 +1169,7 @@ impl Searcher {
                 }
             }
             if self.stopped {
-                tm_stop = if self.stop_flag.load(Ordering::Relaxed) {
-                    "stop"
-                } else if lim.nodes.is_some_and(|n| self.total_nodes() >= n) {
-                    "nodes"
-                } else if self.pt.pondering {
-                    "ponder"
-                } else {
-                    "hard"
-                };
+                tm_stop = self.stop_reason(lim);
                 // Return the score that goes with the move: the score of its
                 // own search, not the last completed depth's (which may belong
                 // to another move); a stopped aspiration fail-high's move
@@ -1225,6 +1240,20 @@ impl Searcher {
                     lines.push((v, pv));
                 }
                 self.root_excluded.clear();
+                // Stopped before every line finished: only line 1 is complete at
+                // this depth. Report and play it, and keep the previous depth's
+                // full set of lines (MultiPV sampling in genfens reads them).
+                if self.stopped {
+                    lines.truncate(1);
+                    self.pv[0][..line1.len()].copy_from_slice(&line1);
+                    self.pv_len[0] = line1.len();
+                    (self.root_best, self.root_best_score) = (rb, rbs);
+                    if !self.silent {
+                        self.print_multipv(d, &lines);
+                    }
+                    tm_stop = self.stop_reason(lim);
+                    break;
+                }
                 // Lines searched in different windows can come out of order: sort
                 // them, and if a later line beat line 1 it becomes the best move
                 // (bestmove matches `multipv 1`, as GUIs expect).
@@ -1324,12 +1353,9 @@ impl Searcher {
         }
         // After a ponder hit the last info line went out while pondering; GUIs
         // attribute this move only to output after the hit, so repeat it.
-        if self.pt.pondering
-            && self.pt.hit.load(Ordering::Relaxed) != 0
-            && !self.silent
-            && self.pt.last_info.0 > 0
-            && !partial_line
-        {
+        // The UCI thread repeats the line if the hit comes after this check.
+        self.pt.hit_seen = self.pt.hit.load(Ordering::SeqCst) != 0;
+        if self.pt.pondering && self.pt.hit_seen && !self.silent && self.pt.last_info.0 > 0 && !partial_line {
             self.print_last_info();
         }
         if TM_LOG.load(Ordering::Relaxed) && !self.silent {
@@ -1588,7 +1614,12 @@ impl Searcher {
                 raw_eval = self.stack[ply].pre_raw;
                 static_eval = self.stack[ply].pre_se;
             } else {
-                raw_eval = if let Some(e) = tte { e.eval as i32 } else { self.evaluate(pos, ply) };
+                // An in-check node stores -INF as its eval: only a key collision
+                // brings one here, so such an eval is recomputed.
+                raw_eval = match tte {
+                    Some(e) if (e.eval as i32).abs() < MATE_BOUND => e.eval as i32,
+                    _ => self.evaluate(pos, ply),
+                };
                 static_eval = self.corrected(pos, raw_eval, prev1, prev2);
             }
             if on(P::UseGainHist) {
@@ -2553,7 +2584,6 @@ impl Searcher {
         let orig_alpha = alpha;
         let mut best;
         let mut raw_eval = -INF;
-        let mut eval_corr = 0;
         if in_check {
             best = -INF;
         } else {
@@ -2562,14 +2592,17 @@ impl Searcher {
                 raw_eval = self.stack[ply].pre_raw;
                 best = self.stack[ply].pre_se;
             } else {
-                raw_eval = if let Some(e) = tte { e.eval as i32 } else { self.evaluate(pos, ply) };
+                // An in-check node stores -INF as its eval: only a key collision
+                // brings one here, so such an eval is recomputed.
+                raw_eval = match tte {
+                    Some(e) if (e.eval as i32).abs() < MATE_BOUND => e.eval as i32,
+                    _ => self.evaluate(pos, ply),
+                };
                 let prev1 = if ply >= 1 { self.stack[ply - 1].cont_idx } else { 0 };
                 let prev2 = if ply >= 2 { self.stack[ply - 2].cont_idx } else { 0 };
                 best = self.corrected(pos, raw_eval, prev1, prev2);
             }
-            if on(P::UseHorizonExt) {
-                eval_corr = best - raw_eval;
-            }
+            let eval_corr = best - raw_eval;
             if on(P::UseGainHist) {
                 self.gain_learn(ply, best);
             }
@@ -2591,6 +2624,7 @@ impl Searcher {
                 // pruning. HxCorr can restrict it to evals the correction
                 // history has moved a lot.
                 if horizon
+                    && on(P::UseHorizonExt)
                     && !pv_node
                     && best - beta < tp(P::HxMargin)
                     && eval_corr.abs() >= tp(P::HxCorr)

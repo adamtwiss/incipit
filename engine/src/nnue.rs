@@ -1321,9 +1321,15 @@ fn update_thr<const H: usize>(
             // child = its pieces and pairs (the new bucket's entry) + the
             // parent's threats (parent - the old bucket's entry, synced to
             // the parent) + the threats that change.
-            let old = sync_entry(n, h, p, pos, cache);
-            let new = sync_entry(n, h, p, child, cache);
-            // Safe: as below; the two entries are distinct (different buckets).
+            // The two entries are distinct (different buckets): borrow them
+            // disjointly so both pointers stay valid together.
+            let (io, inew) = (entry_index(n, p, pos), entry_index(n, p, child));
+            debug_assert_ne!(io, inew);
+            let (lo, hi) = cache.entries.split_at_mut(io.max(inew));
+            let (eo, en) = if io < inew { (&mut lo[io], &mut hi[0]) } else { (&mut hi[0], &mut lo[inew]) };
+            let old = sync_entry(n, h, p, pos, eo);
+            let new = sync_entry(n, h, p, child, en);
+            // Safe: as below.
             unsafe {
                 let init =
                     |r: &[MaybeUninit<*const i8>]| &*(r as *const [MaybeUninit<*const i8>] as *const [*const i8]);
@@ -1365,13 +1371,19 @@ fn update_thr<const H: usize>(
     }
 }
 
-/// Brings perspective p's refresh-cache entry for pos's king bucket and mirror
-/// state up to pos's pieces and pawn pairs, in place, and returns its values.
+/// The index of perspective p's refresh-cache entry for pos's king bucket and
+/// mirror state.
 #[inline(always)]
-fn sync_entry(n: &Network, h: usize, p: usize, pos: &Position, cache: &mut RefreshCache) -> *const i16 {
+fn entry_index(n: &Network, p: usize, pos: &Position) -> usize {
     let ki = kinfo(n, p, pos.king_sq(p));
-    let idx = (p * n.nkb + ki.0 / 768) * 2 + (ki.1 != 0) as usize;
-    let e = &mut cache.entries[idx];
+    (p * n.nkb + ki.0 / 768) * 2 + (ki.1 != 0) as usize
+}
+
+/// Brings that entry (`e`) up to pos's pieces and pawn pairs, in place, and
+/// returns its values.
+#[inline(always)]
+fn sync_entry(n: &Network, h: usize, p: usize, pos: &Position, e: &mut CacheEntry) -> *const i16 {
+    let ki = kinfo(n, p, pos.king_sq(p));
     if n.pp {
         let old = (e.bb[make_pc(PAWN, WHITE) as usize], e.bb[make_pc(PAWN, BLACK) as usize]);
         let new = (pos.pcs(WHITE, PAWN), pos.pcs(BLACK, PAWN));
@@ -1673,8 +1685,10 @@ fn prefetch_row(r: *const i8, h: usize) {
     let _ = (r, h);
     #[cfg(target_arch = "x86_64")]
     for o in (0..h).step_by(64) {
-        // Safe: a prefetch never faults, and r + o is within the row.
-        unsafe { std::arch::x86_64::_mm_prefetch(r.add(o), std::arch::x86_64::_MM_HINT_T0) };
+        // Safe: a prefetch never faults. `r` can be one row past the table
+        // (an invalid threat slot), so the address is formed with wrapping
+        // arithmetic, which needs no in-bounds guarantee.
+        unsafe { std::arch::x86_64::_mm_prefetch(r.wrapping_add(o), std::arch::x86_64::_MM_HINT_T0) };
     }
 }
 

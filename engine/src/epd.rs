@@ -196,7 +196,7 @@ fn why_rejected(fen: &str) -> &'static str {
     let well_formed = ranks.len() == 8
         && ranks.iter().all(|r| {
             r.chars().map(|c| if c.is_ascii_digit() { c as usize - '0' as usize } else { 1 }).sum::<usize>() == 8
-                && r.chars().all(|c| c.is_ascii_digit() || "pnbrqkPNBRQK".contains(c))
+                && r.chars().all(|c| ('1'..='8').contains(&c) || "pnbrqkPNBRQK".contains(c))
         });
     if !well_formed || !matches!(f[1], "w" | "b") {
         return "malformed FEN:";

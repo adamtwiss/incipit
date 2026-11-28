@@ -277,6 +277,21 @@ impl Position {
         // stops at 32 pieces), pawns on the back ranks, and the side not to
         // move in check (its king could be captured).
         const BACK_RANKS: u64 = 0xFF00_0000_0000_00FF;
+        // Material a side could have after promotions: each piece beyond the
+        // starting set (one queen, two of each other) uses up one of its
+        // eight pawns. Without this, a FEN such as one with many queens can
+        // have more pseudo-legal moves than a move list holds.
+        let promoted = |c: usize| {
+            let n = |pt: usize| (p.pieces[pt] & p.colors[c]).count_ones();
+            n(PAWN)
+                + n(QUEEN).saturating_sub(1)
+                + n(ROOK).saturating_sub(2)
+                + n(BISHOP).saturating_sub(2)
+                + n(KNIGHT).saturating_sub(2)
+        };
+        if promoted(WHITE) > 8 || promoted(BLACK) > 8 {
+            return None;
+        }
         if p.colors[WHITE].count_ones() > 16
             || p.colors[BLACK].count_ones() > 16
             || p.pieces[PAWN] & BACK_RANKS != 0

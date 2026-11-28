@@ -96,6 +96,10 @@ pub static TB_LABEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32
 pub fn parse_score(comment: &str) -> Option<i16> {
     let s = comment.trim().split('/').next()?.trim();
     let pawns: f64 = s.parse().ok()?;
+    // f64 parsing also accepts "inf" and "NaN", which are no score.
+    if !pawns.is_finite() {
+        return None;
+    }
     let cp = (pawns * 100.0).round();
     // The engine reports tablebase wins/losses as cp +-(20000 - plies), plies
     // < 256; no search eval comes near that.

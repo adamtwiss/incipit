@@ -629,9 +629,14 @@ fn cmd_calibrate(a: &str, b: &str, out_dir: &str, inputs: &[String], band: Optio
         return Err(format!("{} files failed, first: {}", errors.len(), e));
     }
     // Marker the trainer checks before training on a directory: these scores
-    // are calibrated (cal2), and with which WDL model.
+    // are calibrated (cal2, or cal3 with a decisive band), and with which WDL
+    // model and band.
     let marker = std::path::Path::new(out_dir).join("CALIBRATED");
-    std::fs::write(&marker, format!("cal2\na {}\nb {}\n", a, b)).map_err(|e| format!("{}: {}", marker.display(), e))?;
+    let text = match band {
+        None => format!("cal2\na {}\nb {}\n", a, b),
+        Some(band) => format!("cal3\na {}\nb {}\nband {}\n", a, b, band),
+    };
+    std::fs::write(&marker, text).map_err(|e| format!("{}: {}", marker.display(), e))?;
     println!("calibrated {} files into {}", inputs.len(), out_dir);
     Ok(())
 }
@@ -1279,6 +1284,9 @@ impl TbLabel {
                 let base = hi - (hi - lo) * dtz.min(100) as i32 / 100;
                 (base + per_pawn * sign * lead).max(lo / 2)
             }
+            // An unscored position (with --label-unscored) has no search
+            // score to keep: it gets the floor.
+            TbLabel::Keep(cp) if search == viri::NO_SCORE as i32 => cp,
             TbLabel::Keep(cp) => (sign * search).max(cp),
             TbLabel::Grade { lo, per, d, cap } => {
                 let w = if sign > 0 { position::WHITE } else { position::BLACK };
@@ -1296,11 +1304,8 @@ impl TbLabel {
                     steps += if w == position::WHITE { rank - 1 } else { 6 - rank };
                     pawns &= pawns - 1;
                 }
-                let g = if p.pieces[0] & p.colors[w] != 0 {
-                    500
-                } else {
-                    (1000 - 1000 * (dtz as i32).min(d) / d).min(999)
-                };
+                let g =
+                    if p.pieces[0] & p.colors[w] != 0 { 500 } else { (1000 - 1000 * (dtz as i32).min(d) / d).min(999) };
                 let x = (1000 * lead + 200 * steps + g).max(0);
                 TBT_BASE + (lo + per * x / 1000).min(cap)
             }
@@ -1451,7 +1456,9 @@ fn cmd_tbrelabel(tb_path: &str, out_dir: &str, args: &[String]) -> Result<(), St
                         viri::WDL_BLACK_WIN => -1,
                         _ => 0,
                     };
-                    scores[k] = (sign * label.win_score(p, sign, dtz, *s as i32)) as i16;
+                    // Clamped below NO_SCORE: a label must not wrap or read as unscored.
+                    let lim = viri::NO_SCORE as i32 - 1;
+                    scores[k] = (sign * label.win_score(p, sign, dtz, *s as i32)).clamp(-lim, lim) as i16;
                     relabelled += 1;
                 }
             }

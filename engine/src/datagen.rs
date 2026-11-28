@@ -336,7 +336,7 @@ pub fn genfens(toks: &[&str]) {
             repeats = true;
         } else if fails == 2 * STUCK {
             eprintln!("genfens: no position passes maxeval {} after {} tries; giving up", maxeval, fails);
-            std::process::exit(1);
+            return;
         }
         fails += 1;
         let mut pos = if dfrc { dfrc_start(&mut rng) } else { book[(rng.next() % book.len() as u64) as usize] };
@@ -452,6 +452,25 @@ mod tests {
                 assert!(legal.contains(&m), "illegal sampled move at {}", pos.to_fen());
                 pos.make_move(m);
             }
+        }
+    }
+
+    /// A node limit that stops the search among lines 2..N keeps the last
+    /// complete set of lines rather than the finished part of the new one.
+    #[test]
+    fn stopped_multipv_keeps_complete_lines() {
+        crate::attacks::init();
+        crate::nnue::init();
+        let mut s = Searcher::new(8, Arc::new(AtomicBool::new(false)));
+        s.silent = true;
+        s.multi_pv = 4;
+        let pos = Position::from_fen(START_FEN).unwrap();
+        for nodes in (100u64..3000).step_by(37) {
+            s.clear();
+            s.hash_hist.clear();
+            let lim = Limits { soft_ms: None, hard_ms: None, depth: 64, nodes: Some(nodes) };
+            s.search(&pos, &lim);
+            assert!(s.lines.is_empty() || s.lines.len() == 4, "{} lines at {} nodes", s.lines.len(), nodes);
         }
     }
 }

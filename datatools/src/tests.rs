@@ -338,6 +338,8 @@ fn score_parsing() {
     assert_eq!(pgn::parse_score("+0.35/12 0.010s"), Some(35));
     assert_eq!(pgn::parse_score("-12.07/9 0.009s, n=8836"), Some(-1207));
     assert_eq!(pgn::parse_score("+M3/10 0.009s"), None);
+    assert_eq!(pgn::parse_score("inf/10 0.009s"), None);
+    assert_eq!(pgn::parse_score("NaN/10 0.009s"), None);
     // Tablebase scores (cp +-(20000 - plies)) are not evals.
     assert_eq!(pgn::parse_score("+199.99/1 0.000s"), None);
     assert_eq!(pgn::parse_score("-199.80/14 0.010s"), None);
@@ -469,6 +471,10 @@ fn tb_label_scores() {
     assert_eq!(keep.win_score(&krk, 1, 0, 300), 600);
     assert_eq!(keep.win_score(&krk, -1, 0, -900), 900);
     assert_eq!(keep.win_score(&krk, -1, 0, 200), 600);
+    // An unscored position (--label-unscored) gets the floor for either winner.
+    let none = viri::NO_SCORE as i32;
+    assert_eq!(keep.win_score(&krk, 1, 0, none), 600);
+    assert_eq!(keep.win_score(&krk, -1, 0, none), 600);
 }
 
 #[test]

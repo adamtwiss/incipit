@@ -20,6 +20,7 @@ mod imp {
     extern "C" {
         fn memfd_create(name: *const u8, flags: u32) -> i32;
         fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
+        fn munmap(addr: *mut u8, len: usize) -> i32;
     }
     const MFD_HUGETLB: u32 = 4;
     const PROT_READ: i32 = 1;
@@ -47,7 +48,8 @@ mod imp {
     fn map(fd: i32, len: usize, write: bool) -> Option<*mut u8> {
         let prot = if write { PROT_READ | PROT_WRITE } else { PROT_READ };
         // SAFETY: a fresh mapping of `len` bytes of an open fd at a kernel-chosen
-        // address; MAP_FAILED is checked below and nothing is unmapped later.
+        // address; MAP_FAILED is checked below. It is unmapped only when `share`
+        // fails, before any pointer into it is handed out.
         let p = unsafe { mmap(std::ptr::null_mut(), len, prot, MAP_SHARED, fd, 0) };
         (p != MAP_FAILED).then_some(p)
     }
@@ -127,7 +129,7 @@ mod imp {
         };
         // Every holder keeps its fd open for life and lists itself, so the
         // copy stays findable while any holder runs; dead entries are pruned.
-        let fd = f.into_raw_fd();
+        let fd = f.as_raw_fd();
         let mut list: String = holders
             .lines()
             .filter(|l| {
@@ -136,9 +138,20 @@ mod imp {
             .map(|l| format!("{}\n", l))
             .collect();
         list += &format!("{} {}\n", std::process::id(), fd);
-        reg.set_len(0).ok()?;
-        reg.seek(SeekFrom::Start(0)).ok()?;
-        reg.write_all(list.as_bytes()).ok()?;
+        // Written over the old list, then cut to length: a failed write can't
+        // leave the registry empty. On failure the copy is released (the fd
+        // closes when `f` drops) and the caller keeps its own.
+        let written = reg
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| reg.write_all(list.as_bytes()))
+            .and_then(|_| reg.set_len(list.len() as u64));
+        if written.is_err() {
+            // SAFETY: `base` is the `len`-byte mapping made above, and no pointer
+            // into it has been handed out.
+            unsafe { munmap(base as *mut u8, len) };
+            return None;
+        }
+        let _ = f.into_raw_fd();
         // SAFETY: every offset is inside the `len`-byte mapping, which stays
         // mapped (and its fd open) for the life of the process.
         Some(offs.iter().map(|&o| unsafe { base.add(o) }).collect())
