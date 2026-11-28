@@ -746,13 +746,19 @@ fn load_hidden(
     let ftb = i16s(h);
     check_ft_range(&ftw, &ftb, nkb * 768 * h)?;
     // File: [bucket][out][in]. Kernels want each group of 4 inputs for all
-    // outputs together: [bucket][in / 4][out][in % 4].
+    // outputs together: [bucket][in / 4][out][in % 4]. On x86-64 with QA 255 /
+    // shift 9, the fused u8 conversion kernels skip the cross-lane permute
+    // after packus_epi16 and write x in packus's natural 8-byte-chunk order,
+    // so w1 is laid out in the same order.
+    let pack_w = if qa == 255 && shift == 9 { packus_width() } else { 0 };
+    let side_len = inl / 2;
     let mut w1 = AlignedI8::zeroed(nb1 * ln * inl);
     for b in 0..nb1 {
         for n in 0..ln {
             for i in 0..inl {
                 let v = d[o + (b * ln + n) * inl + i] as i8;
-                w1[b * ln * inl + (i / 4) * ln * 4 + n * 4 + i % 4] = v;
+                let pi = packus_input_slot(i, side_len, pack_w);
+                w1[b * ln * inl + (pi / 4) * ln * 4 + n * 4 + pi % 4] = v;
             }
         }
     }
@@ -2348,7 +2354,9 @@ unsafe fn to_u8_255_9_x512(a: &[i16], x: &mut [u8]) {
 
 /// to_u8 (QA 255, shift 9) of both perspectives into x (a0 then a1), listing
 /// the non-zero 4-input groups in nz as each 64-byte block is produced (no
-/// second pass over x). Returns the number of groups listed.
+/// second pass over x). Full 64-byte blocks stay in packus_epi16's natural
+/// 8-byte-chunk order (matching w1's load-time layout) to skip the cross-lane
+/// permute. Returns the number of groups listed.
 #[cfg(all(target_arch = "x86_64", avx512_intrinsics))]
 #[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
 #[inline]
@@ -2356,7 +2364,6 @@ unsafe fn to_u8_nz_255_9_x512(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut [u1
     use std::arch::x86_64::*;
     let zero = _mm512_setzero_si512();
     let qa = _mm512_set1_epi16(255);
-    let order = _mm512_set_epi64(7, 5, 3, 1, 6, 4, 2, 0);
     let mut count = 0;
     for (half, a) in [a0, a1].into_iter().enumerate() {
         let base = half * a0.len();
@@ -2369,13 +2376,18 @@ unsafe fn to_u8_nz_255_9_x512(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut [u1
                 _mm512_mulhrs_epi16(_mm512_slli_epi16(c, 6), c)
             };
             let (lo, hi) = (sq(i), if i + 32 < a.len() { sq(i + 32) } else { zero });
-            let p = _mm512_permutexvar_epi64(order, _mm512_packus_epi16(lo, hi));
+            let packed = _mm512_packus_epi16(lo, hi);
             let o = base + i;
-            if i + 64 <= a.len() {
-                _mm512_storeu_si512(x.as_mut_ptr().add(o) as *mut __m512i, p);
+            let p = if i + 64 <= a.len() {
+                _mm512_storeu_si512(x.as_mut_ptr().add(o) as *mut __m512i, packed);
+                packed
             } else {
+                // Rare 32-element tail: restore linear order before storing the low half.
+                let order = _mm512_set_epi64(7, 5, 3, 1, 6, 4, 2, 0);
+                let p = _mm512_permutexvar_epi64(order, packed);
                 _mm256_storeu_si256(x.as_mut_ptr().add(o) as *mut __m256i, _mm512_castsi512_si256(p));
-            }
+                p
+            };
             // The upper half of p is zero past the end of a.
             let m = _mm512_test_epi32_mask(p, p) as u32;
             count = push_nz(nz, count, m & 0xff, (o / 4) as u16);
@@ -2387,7 +2399,8 @@ unsafe fn to_u8_nz_255_9_x512(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut [u1
 
 /// Pairwise version of to_u8_nz_255_9: per perspective, the first half times
 /// the second half, (c1 * c2 + 256) >> 9 = mulhrs_i16(c1 << 6, c2); h/2 outputs each
-/// (h/2 is a multiple of 64).
+/// (h/2 is a multiple of 64). Stored in packus_epi16's natural 8-byte-chunk
+/// order (matching w1) without a cross-lane permute.
 #[cfg(all(target_arch = "x86_64", avx512_intrinsics))]
 #[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
 #[inline]
@@ -2395,7 +2408,6 @@ unsafe fn to_u8_pw_nz_255_9_x512(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut 
     use std::arch::x86_64::*;
     let zero = _mm512_setzero_si512();
     let qa = _mm512_set1_epi16(255);
-    let order = _mm512_set_epi64(7, 5, 3, 1, 6, 4, 2, 0);
     let half = a0.len() / 2;
     let mut count = 0;
     for (p, a) in [a0, a1].into_iter().enumerate() {
@@ -2405,7 +2417,7 @@ unsafe fn to_u8_pw_nz_255_9_x512(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut 
         };
         for i in (0..half).step_by(64) {
             let prod = |o: usize| _mm512_mulhrs_epi16(_mm512_slli_epi16(clamp(o), 6), clamp(half + o));
-            let q = _mm512_permutexvar_epi64(order, _mm512_packus_epi16(prod(i), prod(i + 32)));
+            let q = _mm512_packus_epi16(prod(i), prod(i + 32));
             let o = base + i;
             _mm512_storeu_si512(x.as_mut_ptr().add(o) as *mut __m512i, q);
             let m = _mm512_test_epi32_mask(q, q) as u32;
@@ -2416,7 +2428,7 @@ unsafe fn to_u8_pw_nz_255_9_x512(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut 
     count
 }
 
-/// AVX2 version of to_u8_pw_nz_255_9.
+/// AVX2 version of to_u8_pw_nz_255_9 (packus 8-byte-chunk order, matching w1).
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn to_u8_pw_nz_255_9(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut [u16]) -> usize {
@@ -2432,7 +2444,7 @@ unsafe fn to_u8_pw_nz_255_9(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut [u16]
         };
         for i in (0..half).step_by(32) {
             let prod = |o: usize| _mm256_mulhrs_epi16(_mm256_slli_epi16(clamp(o), 6), clamp(half + o));
-            let q = _mm256_permute4x64_epi64(_mm256_packus_epi16(prod(i), prod(i + 16)), 0b11_01_10_00);
+            let q = _mm256_packus_epi16(prod(i), prod(i + 16));
             let o = base + i;
             _mm256_storeu_si256(x.as_mut_ptr().add(o) as *mut __m256i, q);
             let m = !(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(q, zero))) as u32) & 0xff;
@@ -2442,7 +2454,7 @@ unsafe fn to_u8_pw_nz_255_9(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut [u16]
     count
 }
 
-/// AVX2 version of to_u8_nz_255_9.
+/// AVX2 version of to_u8_nz_255_9 (packus 8-byte-chunk order, matching w1).
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn to_u8_nz_255_9(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut [u16]) -> usize {
@@ -2460,7 +2472,7 @@ unsafe fn to_u8_nz_255_9(a0: &[i16], a1: &[i16], x: &mut [u8], nz: &mut [u16]) -
                 );
                 _mm256_mulhrs_epi16(_mm256_slli_epi16(c, 6), c)
             };
-            let p = _mm256_permute4x64_epi64(_mm256_packus_epi16(sq(i), sq(i + 16)), 0b11_01_10_00);
+            let p = _mm256_packus_epi16(sq(i), sq(i + 16));
             let o = base + i;
             _mm256_storeu_si256(x.as_mut_ptr().add(o) as *mut __m256i, p);
             let m = !(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(p, zero))) as u32) & 0xff;
@@ -2749,6 +2761,61 @@ pub fn wide() -> bool {
     false
 }
 
+/// Block width (bytes) of the packus_epi16 lane interleave used by the active
+/// x86-64 fused u8 conversion kernels: 64 for AVX-512, 32 for AVX2, 0 elsewhere.
+fn packus_width() -> usize {
+    #[cfg(all(target_arch = "x86_64", avx512_intrinsics))]
+    if wide() {
+        return 64;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        32
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
+}
+
+/// Physical index in `x` (and `l1.w1`) for logical hidden-layer input `i`
+/// (with `side_len` inputs per perspective) when `packus_epi16` stores full
+/// `width`-byte blocks without a cross-lane permute.
+#[inline(always)]
+fn packus_input_slot(i: usize, side_len: usize, width: usize) -> usize {
+    if width == 0 {
+        return i;
+    }
+    let half_base = if i < side_len { 0 } else { side_len };
+    let local = i - half_base;
+    if width == 64 {
+        let blk = local & !63;
+        if blk + 64 <= side_len {
+            const DST: [usize; 8] = [0, 2, 4, 6, 1, 3, 5, 7];
+            return half_base + blk + (DST[(local & 63) >> 3] << 3) + (local & 7);
+        }
+    } else if width == 32 {
+        let blk = local & !31;
+        if blk + 32 <= side_len {
+            const DST: [usize; 4] = [0, 2, 1, 3];
+            return half_base + blk + (DST[(local & 31) >> 3] << 3) + (local & 7);
+        }
+    }
+    i
+}
+
+/// Applies `packus_input_slot` to a linear u8 input slice (`2 * side_len`).
+fn permute_u8_packus(src: &[u8], side_len: usize, width: usize) -> Vec<u8> {
+    if width == 0 {
+        return src.to_vec();
+    }
+    let mut dst = vec![0u8; src.len()];
+    for (i, &v) in src.iter().enumerate() {
+        dst[packus_input_slot(i, side_len, width)] = v;
+    }
+    dst
+}
+
 /// The NNUE kernels in use, for bench and diagnostics.
 pub fn kernel_isa() -> &'static str {
     if cfg!(target_arch = "aarch64") {
@@ -2954,15 +3021,27 @@ fn check_kernels<const W: bool>(a: &[i16], h: usize, x2: &[u8], w: &[i8], xs: &[
     if x1 != x2 {
         return 1;
     }
-    // Fused conversion + scan (two halves) vs conversion then scan.
+    // Fused conversion + scan (two halves) vs conversion then scan (in packus
+    // lane order on x86-64, where the fused kernels skip the cross-lane permute).
+    let pw_w = if cfg!(target_arch = "x86_64") {
+        if W {
+            64
+        } else {
+            32
+        }
+    } else {
+        0
+    };
     let mut x3 = vec![0u8; 2 * h];
     let mut nz1 = vec![0u16; 2 * h / 4 + 8];
     let mut nz2 = vec![0u16; 2 * h / 4 + 8];
     let c1 = unsafe { to_u8_nz_w::<W>(&a[..h], &a[h..], &mut x3, &mut nz1) };
-    let c2 = scan_nz_scalar(x2, &mut nz2);
-    if x3 != x2 || c1 != c2 || nz1[..c1] != nz2[..c2] {
+    let x2_p = permute_u8_packus(x2, h, pw_w);
+    let c2_p = scan_nz_scalar(&x2_p, &mut nz2);
+    if x3 != x2_p || c1 != c2_p || nz1[..c1] != nz2[..c2_p] {
         return 1;
     }
+    let c2 = scan_nz_scalar(x2, &mut nz2);
     let c3 = unsafe { scan_nz_w::<W>(x2, &mut nz1) };
     if c3 != c2 || nz1[..c3] != nz2[..c2] {
         return 1;
@@ -2976,8 +3055,9 @@ fn check_kernels<const W: bool>(a: &[i16], h: usize, x2: &[u8], w: &[i8], xs: &[
         let d1 = unsafe { to_u8_pw_nz_w::<W>(&a[..h], &a[h..], &mut p1, &mut pz1) };
         to_u8_pw_scalar(&a[..h], &mut p2[..h / 2], 255, 9);
         to_u8_pw_scalar(&a[h..], &mut p2[h / 2..], 255, 9);
-        let d2 = scan_nz_scalar(&p2, &mut pz2);
-        if p1 != p2 || d1 != d2 || pz1[..d1] != pz2[..d2] {
+        let p2_p = permute_u8_packus(&p2, h / 2, pw_w);
+        let d2 = scan_nz_scalar(&p2_p, &mut pz2);
+        if p1 != p2_p || d1 != d2 || pz1[..d1] != pz2[..d2] {
             return 1;
         }
     }
@@ -3110,6 +3190,8 @@ pub fn l1stats(path: &str, fens: &str) -> Result<(), String> {
         let mut x = vec![0u8; 2 * h];
         to_u8_scalar(acc.side(pos.stm, h), &mut x[..h], n.qa, l1.shift);
         to_u8_scalar(acc.side(pos.stm ^ 1, h), &mut x[h..], n.qa, l1.shift);
+        let pack_w = if n.qa == 255 && l1.shift == 9 { packus_width() } else { 0 };
+        let x = permute_u8_packus(&x, h, pack_w);
         let b1i = if l1.shared { 0 } else { bucket };
         let ln = l1.n;
         let w = &l1.w1[b1i * ln * 2 * h..(b1i + 1) * ln * 2 * h];
@@ -3776,6 +3858,90 @@ mod tests {
                         "crelu h={} qa={}",
                         h,
                         qa
+                    );
+                }
+            }
+        }
+    }
+
+    /// Simulates the hardware lane interleaving of `_mm256_packus_epi16` (width 32)
+    /// and `_mm512_packus_epi16` (width 64) and verifies `packus_input_slot` and
+    /// `permute_u8_packus` match it byte-for-byte (including 32-byte tails) and
+    /// preserve `l1_matmul_scalar` bit-for-bit.
+    #[test]
+    fn packus_perm_matches_hardware() {
+        let hw_packus = |lo: &[u8], hi: &[u8], lanes: usize| -> Vec<u8> {
+            let mut out = vec![0u8; 16 * lanes];
+            for l in 0..lanes {
+                out[16 * l..16 * l + 8].copy_from_slice(&lo[8 * l..8 * l + 8]);
+                out[16 * l + 8..16 * l + 16].copy_from_slice(&hi[8 * l..8 * l + 8]);
+            }
+            out
+        };
+        let mut r = 0x517CC1B727220A95u64;
+        let mut next = || {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            r
+        };
+        for width in [32usize, 64] {
+            let lanes = width / 16;
+            for side_len in [96usize, 128, 256, 768, 1024, 1280] {
+                let inl = 2 * side_len;
+                let mut seen = vec![false; inl];
+                for i in 0..inl {
+                    let pi = packus_input_slot(i, side_len, width);
+                    assert!(!seen[pi], "duplicate slot {} for width={} side_len={}", pi, width, side_len);
+                    seen[pi] = true;
+                }
+                let x_lin: Vec<u8> = (0..inl).map(|_| (next() % 128) as u8).collect();
+                // Build expected output directly from hardware packus_epi16 semantics.
+                let mut hw = vec![0u8; inl];
+                for half in 0..2 {
+                    let base = half * side_len;
+                    for blk in (0..side_len).step_by(width) {
+                        if blk + width <= side_len {
+                            let lo = &x_lin[base + blk..base + blk + width / 2];
+                            let hi = &x_lin[base + blk + width / 2..base + blk + width];
+                            let packed = hw_packus(lo, hi, lanes);
+                            // Sanity-check that the old un-permute restores linear order.
+                            let order: &[usize] = if width == 64 { &[0, 2, 4, 6, 1, 3, 5, 7] } else { &[0, 2, 1, 3] };
+                            for (dst_c, &src_c) in order.iter().enumerate() {
+                                assert_eq!(
+                                    &packed[src_c * 8..(src_c + 1) * 8],
+                                    &x_lin[base + blk + dst_c * 8..base + blk + (dst_c + 1) * 8]
+                                );
+                            }
+                            hw[base + blk..base + blk + width].copy_from_slice(&packed);
+                        } else {
+                            // 32-element tail under width 64 stays linear.
+                            hw[base + blk..base + side_len].copy_from_slice(&x_lin[base + blk..base + side_len]);
+                        }
+                    }
+                }
+                let x_perm = permute_u8_packus(&x_lin, side_len, width);
+                assert_eq!(x_perm, hw, "mismatch for width={} side_len={}", width, side_len);
+                // Verify load_hidden's w1 layout + permuted x gives bit-identical matmul.
+                for ln in [8usize, 16] {
+                    let raw_w: Vec<i8> = (0..ln * inl).map(|_| ((next() % 255) as i32 - 127) as i8).collect();
+                    let mut w_lin = vec![0i8; ln * inl];
+                    let mut w_perm = vec![0i8; ln * inl];
+                    for n in 0..ln {
+                        for i in 0..inl {
+                            let v = raw_w[n * inl + i];
+                            w_lin[(i / 4) * ln * 4 + n * 4 + i % 4] = v;
+                            let pi = packus_input_slot(i, side_len, width);
+                            w_perm[(pi / 4) * ln * 4 + n * 4 + pi % 4] = v;
+                        }
+                    }
+                    assert_eq!(
+                        l1_matmul_scalar(&x_perm, &w_perm, ln),
+                        l1_matmul_scalar(&x_lin, &w_lin, ln),
+                        "matmul mismatch width={} side_len={} ln={}",
+                        width,
+                        side_len,
+                        ln
                     );
                 }
             }
