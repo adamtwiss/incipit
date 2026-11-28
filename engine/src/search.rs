@@ -384,6 +384,8 @@ pub struct Searcher {
     /// Root in the tablebases and drawn: the root moves that keep the
     /// result, the only ones searched (empty: no restriction).
     root_tb: Vec<Move>,
+    /// Compact piece-to quiet history ([piece][to], 1.5 KB, always L1-hot).
+    pt_hist: Box<[[i16; 64]; 12]>,
 }
 
 /// One completed iteration: depth, best move, score, nodes and time so far.
@@ -590,6 +592,7 @@ impl Searcher {
             hard_ms: None,
             node_limit: None,
             hist: Box::new([[[[0; 64]; 64]; 4]; 2]),
+            pt_hist: Box::new([[0; 64]; 12]),
             sh: SharedHist::new(),
             capt: Box::new([[[0; 7]; 64]; 12]),
             killers: Align64([[0; 2]; MAX_PLY + 4]),
@@ -648,6 +651,7 @@ impl Searcher {
         // this is the only one.
         Arc::get_mut(&mut self.tt).expect("TT cleared during a search").clear();
         *self.hist = [[[[0; 64]; 64]; 4]; 2];
+        *self.pt_hist = [[0; 64]; 12];
         self.gain.iter_mut().for_each(|g| *g = [0; 64]);
         Arc::get_mut(&mut self.sh).expect("histories cleared during a search").clear();
         *self.capt = [[[0; 7]; 64]; 12];
@@ -1555,6 +1559,12 @@ impl Searcher {
                             [mto(tt_move)],
                         bonus,
                     );
+                    if on(P::UsePtHist) {
+                        let pc = pos.board[mfrom(tt_move)] as usize;
+                        if pc < 12 {
+                            upd(&mut self.pt_hist[pc][mto(tt_move)], bonus);
+                        }
+                    }
                 }
                 self.stats.tt_cutoffs += 1;
                 return tt_score;
@@ -2319,6 +2329,9 @@ impl Searcher {
                 let prev5 = if ply >= 5 { self.stack[ply - 5].cont_idx } else { 0 };
                 let pt = self.stack[ply - 1].threats;
                 upd(&mut self.hist[pos.stm ^ 1][th(pt, mfrom(pm), mto(pm))][mfrom(pm)][mto(pm)], bonus);
+                if on(P::UsePtHist) {
+                    upd(&mut self.pt_hist[prev1 / 64][prev1 & 63], bonus);
+                }
                 // Its continuation entries, as seen from the opponent's node: their
                 // previous moves were ours at ply-2, -3 (theirs) and -5.
                 if prev2 != 0 {
@@ -2383,6 +2396,9 @@ impl Searcher {
         let pc = pos.board[mfrom(m)] as usize;
         let ci = pc * 64 + mto(m);
         upd(&mut self.hist[pos.stm][th(threats, mfrom(m), mto(m))][mfrom(m)][mto(m)], bonus);
+        if on(P::UsePtHist) {
+            upd(&mut self.pt_hist[pc][mto(m)], bonus);
+        }
         if prev1 != 0 {
             upd_shared(&self.sh.cont[prev1][ci], bonus);
         }
@@ -2524,8 +2540,11 @@ impl Searcher {
             } else if m == killers[1] {
                 (1 << 27) + 1
             } else {
+                let pc = pos.board[mfrom(m)] as usize;
+                let to = mto(m);
                 self.quiet_history(pos, m, [prev1, prev2, prev4, prev6], threats)
-                    + if check_sq[pc_type(pos.board[mfrom(m)])] >> mto(m) & 1 != 0 { tp(P::CheckBonus) } else { 0 }
+                    + if on(P::UsePtHist) { cont_w(self.pt_hist[pc][to] as i32, tp(P::PtHistW)) } else { 0 }
+                    + if check_sq[pc_type(pc as u8)] >> to & 1 != 0 { tp(P::CheckBonus) } else { 0 }
                     + self.gain_order(pos, m)
             };
             scores.push(score);

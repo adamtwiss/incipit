@@ -95,6 +95,8 @@ params! {
     ContW2 = "ContW2", 7, 0, 16, 1;
     ContW4 = "ContW4", 3, 0, 16, 1;
     ContW6 = "ContW6", 3, 0, 16, 1;
+    // Compact piece-to quiet history weight in eighths (like ContW*).
+    PtHistW = "PtHistW", 4, 0, 16, 1;
     // Capture ordering: capture history / CapOrdDiv joins the victim value x 16.
     CapOrdDiv = "CapOrdDiv", 14, 4, 64, 3;
     // In-check qsearch tries quiet evasions only while fewer than this many
@@ -324,6 +326,8 @@ params! {
     // No null-move pruning at a node whose beta is a draw score (0, or +-1
     // with UseDrawJitter): the side to move would claim the draw.
     UseNmpDrawGuard = "UseNmpDrawGuard", 1, 0, 1, 0;
+    // Compact piece-to quiet history ([pc][to], 1.5 KB) in quiet move ordering.
+    UsePtHist = "UsePtHist", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
