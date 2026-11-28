@@ -1,4 +1,4 @@
-use std::ptr::{addr_of, addr_of_mut};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 // Tunable search parameters. Built with `--features tune` (`make openbench`), they are
 // advertised as UCI options for SPSA and can be set (also as bench ablations);
@@ -6,7 +6,7 @@ use std::ptr::{addr_of, addr_of_mut};
 // defaults as compile-time constants.
 pub struct Param {
     pub name: &'static str,
-    pub val: i32,
+    pub val: AtomicI32,
     pub min: i32,
     pub max: i32,
     pub step: i32,
@@ -17,7 +17,7 @@ macro_rules! params {
         #[allow(non_camel_case_types, dead_code)]
         #[repr(usize)]
         pub enum P { $($id,)* COUNT }
-        pub static mut PARAMS: [Param; P::COUNT as usize] = [$(Param { name: $name, val: $v, min: $lo, max: $hi, step: $step },)*];
+        pub static PARAMS: [Param; P::COUNT as usize] = [$(Param { name: $name, val: AtomicI32::new($v), min: $lo, max: $hi, step: $step },)*];
         #[cfg(not(feature = "tune"))]
         const DEFAULTS: [i32; P::COUNT as usize] = [$($v,)*];
 
@@ -27,7 +27,7 @@ macro_rules! params {
         pub fn tp(p: P) -> i32 {
             #[cfg(feature = "tune")]
             {
-                unsafe { PARAMS[p as usize].val }
+                PARAMS[p as usize].val.load(Ordering::Relaxed)
             }
             #[cfg(not(feature = "tune"))]
             {
@@ -334,7 +334,7 @@ pub fn on(p: P) -> bool {
 
 /// The parameter's UCI name, if `name` (any case) is one.
 pub fn find(name: &str) -> Option<&'static str> {
-    unsafe { (*addr_of!(PARAMS)).iter().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.name) }
+    PARAMS.iter().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.name)
 }
 
 /// Sets a parameter by UCI name; false if there is none or (without `tune`)
@@ -343,30 +343,30 @@ pub fn set(name: &str, v: i32) -> bool {
     if !cfg!(feature = "tune") {
         return false;
     }
-    unsafe {
-        for p in (*addr_of_mut!(PARAMS)).iter_mut() {
-            if p.name.eq_ignore_ascii_case(name) {
-                p.val = v.clamp(p.min, p.max);
-                return true;
-            }
+    for p in &PARAMS {
+        if p.name.eq_ignore_ascii_case(name) {
+            p.val.store(v.clamp(p.min, p.max), Ordering::Relaxed);
+            return true;
         }
     }
     false
 }
 
 pub fn print_options() {
-    unsafe {
-        for p in (*addr_of!(PARAMS)).iter() {
-            println!("option name {} type spin default {} min {} max {}", p.name, p.val, p.min, p.max);
-        }
+    for p in &PARAMS {
+        println!(
+            "option name {} type spin default {} min {} max {}",
+            p.name,
+            p.val.load(Ordering::Relaxed),
+            p.min,
+            p.max
+        );
     }
 }
 
 /// SPSA parameter list in OpenBench's input format: name, int, default, min, max, c_end, r_end.
 pub fn print_spec() {
-    unsafe {
-        for p in (*addr_of!(PARAMS)).iter().filter(|p| p.step > 0) {
-            println!("{}, int, {}, {}, {}, {}, 0.002", p.name, p.val, p.min, p.max, p.step);
-        }
+    for p in PARAMS.iter().filter(|p| p.step > 0) {
+        println!("{}, int, {}, {}, {}, {}, 0.002", p.name, p.val.load(Ordering::Relaxed), p.min, p.max, p.step);
     }
 }

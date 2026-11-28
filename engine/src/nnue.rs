@@ -314,7 +314,7 @@ pub struct Acc {
     pub v: [i16; 2 * MAX_H],
 }
 
-static mut NET: *const Network = std::ptr::null();
+static NET: std::sync::atomic::AtomicPtr<Network> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 /// Loads the embedded network once (repeat calls, e.g. from parallel tests,
 /// do nothing).
@@ -327,7 +327,7 @@ fn init_net() {
     match load(NET_BYTES) {
         Ok(mut net) => {
             share_weights(&mut net);
-            unsafe { NET = Box::into_raw(Box::new(net)) }
+            NET.store(Box::into_raw(Box::new(net)), std::sync::atomic::Ordering::Release);
         }
         Err(e) => {
             eprintln!("error: embedded network: {}", e);
@@ -860,7 +860,7 @@ fn load_hidden(
 
 #[inline(always)]
 fn net() -> &'static Network {
-    unsafe { &*NET }
+    unsafe { &*NET.load(std::sync::atomic::Ordering::Acquire) }
 }
 
 /// (feature offset of the king bucket, square xor) for perspective p.
@@ -3085,7 +3085,7 @@ pub fn l1check(trials: usize) -> usize {
 pub fn l1stats(path: &str, fens: &str) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", path, e))?;
     let n = load(&bytes)?;
-    unsafe { NET = Box::into_raw(Box::new(n)) };
+    NET.store(Box::into_raw(Box::new(n)), std::sync::atomic::Ordering::Release);
     let n = net();
     let l1 = n.l1.as_ref().ok_or("network has no hidden layer")?;
     if l1.pw {
@@ -3162,7 +3162,7 @@ pub fn l1stats(path: &str, fens: &str) -> Result<(), String> {
 pub fn l1perm(path: &str, fens: &str, out: &str) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", path, e))?;
     let n = load(&bytes)?;
-    unsafe { NET = Box::into_raw(Box::new(n)) };
+    NET.store(Box::into_raw(Box::new(n)), std::sync::atomic::Ordering::Release);
     let n = net();
     let l1 = n.l1.as_ref().ok_or("network has no hidden layer")?;
     // Hidden-layer inputs per perspective: h neurons (SCReLU) or h/2 products
