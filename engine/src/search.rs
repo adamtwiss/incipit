@@ -1652,6 +1652,10 @@ impl Searcher {
             } else {
                 false
             };
+        let opp_improving = !in_check
+            && ply >= 1
+            && self.stack[ply - 1].static_eval != -INF
+            && static_eval + self.stack[ply - 1].static_eval < 0;
         self.killers[ply + 1] = [0, 0];
 
         // No static pruning at the root of a null-move verification search:
@@ -1681,6 +1685,7 @@ impl Searcher {
                     0
                 };
             let mut margin = rfp_margin * depth - tp(P::RfpImp) * improving as i32
+                + if on(P::UseRfpOppImp) && opp_improving { tp(P::RfpOppImp) } else { 0 }
                 + if on(P::UseUncRfp) {
                     (eval_corr.abs().min(120) - tp(P::UncRfpMid)) * tp(P::UncRfpMul) / 16
                 } else {
