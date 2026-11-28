@@ -1746,11 +1746,13 @@ impl Searcher {
                     // At high depth, confirm with a reduced search of the real
                     // position, null move disabled at this ply (zugzwang guard).
                     // With a single piece besides pawns zugzwang is common enough
-                    // to verify at every depth.
+                    // to verify at every depth. At least one ply: at depth <= 0
+                    // the verification would only stand pat on the eval that
+                    // allowed the null move, confirming it without a move.
                     let v = if depth >= tp(P::NmpVerifyDepth) || pos.non_pawn_count(pos.stm) == 1 {
                         let saved = self.no_nmp_ply;
                         self.no_nmp_ply = ply;
-                        let w = self.negamax(pos, beta - 1, beta, depth - r, ply, cut_node);
+                        let w = self.negamax(pos, beta - 1, beta, (depth - r).max(1), ply, cut_node);
                         self.no_nmp_ply = saved;
                         if self.stopped {
                             return 0;
