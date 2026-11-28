@@ -1663,6 +1663,7 @@ impl Searcher {
             // cut says that move fails low, which is wrong far more often
             // for the parent's first moves than for its late ones.
             let rfp_margin = tp(P::RfpMargin)
+                + if on(P::UseRfpTtPv) && tt_pv { tp(P::RfpTtPv) } else { 0 }
                 + if on(P::UseRfpPidx) && ply >= 1 {
                     let i = self.stack[ply - 1].midx;
                     tp(P::RfpPidx)

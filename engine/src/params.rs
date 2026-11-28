@@ -43,6 +43,8 @@ params! {
     // RFP margin taken off at an improving node (cp), sized separately from
     // the per-depth margin RfpMargin.
     RfpImp = "RfpImp", 50, 0, 150, 6;
+    // Extra RFP margin per ply (cp) at non-PV nodes whose TT entry was PV (tt_pv).
+    RfpTtPv = "RfpTtPv", 15, 0, 60, 3;
     // An RFP cut returns this percentage of the way from beta to the eval
     // (50: the midpoint).
     RfpBlendPct = "RfpBlendPct", 39, 0, 100, 5;
@@ -324,6 +326,8 @@ params! {
     // No null-move pruning at a node whose beta is a draw score (0, or +-1
     // with UseDrawJitter): the side to move would claim the draw.
     UseNmpDrawGuard = "UseNmpDrawGuard", 1, 0, 1, 0;
+    // Extra RFP margin per ply at non-PV nodes whose TT entry was PV (tt_pv).
+    UseRfpTtPv = "UseRfpTtPv", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
