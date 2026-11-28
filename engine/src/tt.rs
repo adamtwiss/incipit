@@ -257,8 +257,17 @@ impl TT {
             }
             // A was-PV entry (bit 55) counts TtPvKeep plies deeper than it
             // is, so it survives replacement longer.
+            // Slots without a search result go first: this key's own
+            // eval-only entry (else it stays behind as a duplicate), then an
+            // empty slot, then another key's eval-only entry (pv bit set).
             let q = if bd & 3 == BOUND_NONE {
-                i32::MIN
+                if ek == key as u32 && (d >> 55) & 1 != 0 {
+                    i32::MIN
+                } else if (d >> 55) & 1 == 0 {
+                    i32::MIN + 1
+                } else {
+                    i32::MIN + 2
+                }
             } else {
                 ((d >> 48) as u8 & 127) as i32 - 8 * age(bd)
                     + if on(P::UseTtPvKeep) && (d >> 55) & 1 != 0 { tp(P::TtPvKeep) } else { 0 }
