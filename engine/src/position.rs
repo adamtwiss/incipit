@@ -816,7 +816,9 @@ impl Position {
     /// has won the argument. Removing a capturer from the occupancy can uncover a slider
     /// standing behind it; those x-ray attackers are added to the pool as they appear.
     /// A king may only join in when the other side has no attackers left on the square.
-    /// Castling, en passant and promotions are not examined and count as a zero gain.
+    /// Castling is not examined and counts as a zero gain; promotions include the
+    /// promotion gain (with the promoted piece left on the target) and en passant
+    /// removes the captured pawn from the occupancy.
     /// `val` holds the piece values by piece type (the search's SEE parameters).
     #[inline(always)]
     pub fn see_ge(&self, m: Move, threshold: i32, val: &[i32; 7]) -> bool {
@@ -826,7 +828,7 @@ impl Position {
     /// `see_ge` with the pin rule chosen by the caller (the tests compare both).
     fn see_ge_impl(&self, m: Move, threshold: i32, val: &[i32; 7], pins: bool) -> bool {
         let flag = mflag(m);
-        if is_promo(m) || flag == F_EP || flag == F_KCASTLE || flag == F_QCASTLE {
+        if is_castle(m) {
             return threshold <= 0;
         }
         let us = self.stm;
@@ -835,21 +837,34 @@ impl Position {
 
         // Best case: nobody recaptures. If even that falls short, the answer is no.
         let mut balance = val[self.captured_type(m)];
+        let mut victim = if is_promo(m) {
+            let pt = promo_pt(m);
+            balance += val[pt] - val[PAWN];
+            pt
+        } else {
+            pc_type(self.board[origin])
+        };
         if balance < threshold {
             return false;
         }
-        // Worst case: the moved piece is lost for nothing more. If that still clears
-        // the bar, the answer is yes.
-        let mut victim = pc_type(self.board[origin]);
-        if balance - val[victim] >= threshold {
+        // Worst case: the moved piece is lost for nothing more (plus a queen
+        // promotion if an enemy pawn can recapture on its back rank). If that
+        // still clears the bar, the answer is yes.
+        let enemy_promo = (us == WHITE && target < 8) || (us == BLACK && target >= 56);
+        let worst_loss = val[victim] + if enemy_promo { val[QUEEN] - val[PAWN] } else { 0 };
+        if balance - worst_loss >= threshold {
             return true;
         }
 
         let diagonal = self.pieces[BISHOP] | self.pieces[QUEEN];
         let straight = self.pieces[ROOK] | self.pieces[QUEEN];
         let mut occupied = self.occ() & !(1u64 << origin) & !(1u64 << target);
+        if flag == F_EP {
+            occupied &= !(1u64 << (target ^ 8));
+        }
         let mut pool = self.attackers_to(target, occupied);
         let mut last_capturer = us;
+        let promo_rank = target < 8 || target >= 56;
 
         loop {
             let recapturer = last_capturer ^ 1;
@@ -871,18 +886,23 @@ impl Position {
 
             // The recapture happens; the opponent of `recapturer` now decides whether
             // to go on, and stops at once if the balance already suits it.
+            let (gain, next_victim) = if promo_rank && pt == PAWN {
+                (val[victim] + val[QUEEN] - val[PAWN], QUEEN)
+            } else {
+                (val[victim], pt)
+            };
             if recapturer == us {
-                balance += val[victim];
+                balance += gain;
                 if balance < threshold {
                     return false;
                 }
             } else {
-                balance -= val[victim];
+                balance -= gain;
                 if balance >= threshold {
                     return true;
                 }
             }
-            victim = pt;
+            victim = next_victim;
             last_capturer = recapturer;
             occupied ^= bit;
             match pt {
@@ -1045,6 +1065,72 @@ mod tests {
         let r2 = Position::from_fen("4k3/4q3/4p3/4R3/8/8/8/K7 w - - 0 1").unwrap();
         assert!(r.see_ge(r.parse_move("e5e6").unwrap(), 0, &val));
         assert!(!r2.see_ge(r2.parse_move("e5e6").unwrap(), 0, &val));
+    }
+
+    /// SEE evaluates promotions (quiet, capture, defended, and promoting
+    /// recaptures on the back rank) and en passant (including x-rays uncovered
+    /// behind the captured pawn).
+    #[test]
+    fn see_promotions_and_en_passant() {
+        crate::attacks::init();
+        let val = [100, 320, 330, 500, 950, 20000, 0];
+
+        // Undefended quiet promotions: gain = val[promo] - val[PAWN].
+        let p = Position::from_fen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1").unwrap();
+        let q = p.parse_move("e7e8q").unwrap();
+        assert!(p.see_ge(q, 850, &val));
+        assert!(!p.see_ge(q, 851, &val));
+        let n = p.parse_move("e7e8n").unwrap();
+        assert!(p.see_ge(n, 220, &val));
+        assert!(!p.see_ge(n, 221, &val));
+
+        // Promotion straight into an enemy rook loses the pawn (-100).
+        let p = Position::from_fen("k6r/4P3/8/8/8/8/8/4K3 w - - 0 1").unwrap();
+        let m = p.parse_move("e7e8q").unwrap();
+        assert!(p.see_ge(m, -100, &val));
+        assert!(!p.see_ge(m, -99, &val));
+
+        // Same, with a friendly rook backing e8: e8=Q Rxe8 Rxe8 wins the exchange (+400).
+        let p = Position::from_fen("k6r/4P3/8/8/8/8/4R3/4K3 w - - 0 1").unwrap();
+        let m = p.parse_move("e7e8q").unwrap();
+        assert!(p.see_ge(m, 400, &val));
+        assert!(!p.see_ge(m, 401, &val));
+
+        // Capture promotion taking a defended rook: +500 + 850 - 950 = +400.
+        let p = Position::from_fen("k2r3r/4P3/8/8/8/8/8/4K3 w - - 0 1").unwrap();
+        let m = p.parse_move("e7d8q").unwrap();
+        assert!(p.see_ge(m, 400, &val));
+        assert!(!p.see_ge(m, 401, &val));
+
+        // Promoting recapture on the 8th rank: Qxe8 (+950) Rxe8 (0) dxe8=Q (+1350) => SEE = +950.
+        let p = Position::from_fen("k3q2r/3P4/8/8/8/8/4Q3/4K3 w - - 0 1").unwrap();
+        let m = p.parse_move("e2e8").unwrap();
+        assert!(p.see_ge(m, 950, &val));
+        assert!(!p.see_ge(m, 951, &val));
+
+        // Enemy promoting recapture on the 1st rank: Rxe1 (+500) dxe1=Q (-850) => SEE = -850.
+        let p = Position::from_fen("4k3/8/8/8/8/8/3p4/K3r2R w - - 0 1").unwrap();
+        let m = p.parse_move("h1e1").unwrap();
+        assert!(p.see_ge(m, -850, &val));
+        assert!(!p.see_ge(m, -849, &val));
+
+        // Undefended en passant wins a pawn (+100).
+        let p = Position::from_fen("4k3/8/8/4Pp2/8/8/8/4K3 w - f6 0 1").unwrap();
+        let m = p.parse_move("e5f6").unwrap();
+        assert!(p.see_ge(m, 100, &val));
+        assert!(!p.see_ge(m, 101, &val));
+
+        // Defended en passant trades pawns (0).
+        let p = Position::from_fen("4k3/6p1/8/4Pp2/8/8/8/4K3 w - f6 0 1").unwrap();
+        let m = p.parse_move("e5f6").unwrap();
+        assert!(p.see_ge(m, 0, &val));
+        assert!(!p.see_ge(m, 1, &val));
+
+        // Removing the captured pawn on f5 uncovers Rf2 defending f6: exf6 gxf6 Rxf6 (+100).
+        let p = Position::from_fen("4k3/6p1/8/4Pp2/8/8/5R2/4K3 w - f6 0 1").unwrap();
+        let m = p.parse_move("e5f6").unwrap();
+        assert!(p.see_ge(m, 100, &val));
+        assert!(!p.see_ge(m, 101, &val));
     }
 
     /// Chess960: which rook a castling right belongs to is part of the
