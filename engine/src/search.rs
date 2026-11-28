@@ -18,6 +18,19 @@ pub const MAX_PLY: usize = 128;
 pub const TB_WIN: i32 = MATE - 2 * MAX_PLY as i32;
 const CORR_SIZE: usize = 16384;
 pub const CORR_GRAIN: i32 = 256;
+const GAIN_GRAIN: i32 = 256;
+
+/// Quiet move that led to a ply, for `gain_learn` (`pc == NONE_PC` means none).
+#[derive(Clone, Copy)]
+struct GainPar {
+    pe: i16,
+    pc: u8,
+    to: u8,
+}
+
+impl GainPar {
+    const NONE: GainPar = GainPar { pe: 0, pc: NONE_PC, to: 0 };
+}
 
 /// The history's threat index of a move: bit 0 when the opponent attacks
 /// the square it leaves, bit 1 when it attacks the square it goes to
@@ -368,12 +381,12 @@ pub struct Searcher {
     root_excluded: Vec<Move>,
     /// Gain history: the average change in static eval, from the mover's
     /// side, that a quiet move by this piece to this square brings
-    /// ([piece][to], cp). Learned at every node a quiet move leads to, not
+    /// ([piece][to], scaled by GAIN_GRAIN so small gains aren't lost to
+    /// integer truncation). Learned at every node a quiet move leads to, not
     /// only at cutoffs, from the evals the search computes anyway.
-    gain: Vec<[i32; 64]>,
-    /// The quiet move that led to each ply, for `gain_learn`: (piece, to,
-    /// the parent's static eval).
-    gain_par: Vec<Option<(u8, u8, i32)>>,
+    gain: Box<[[i32; 64]; 12]>,
+    /// The quiet move that led to each ply, for `gain_learn`.
+    gain_par: Align64<[GainPar; MAX_PLY + 8]>,
     /// Each MultiPV line's score at the last completed depth (aspiration centres).
     line_scores: Vec<i32>,
     /// MultiPV lines of the last completed depth, best first: (score, first move).
@@ -601,8 +614,8 @@ impl Searcher {
             iter_log: None,
             multi_pv: 1,
             root_excluded: Vec::new(),
-            gain: vec![[0; 64]; 12],
-            gain_par: vec![None; MAX_PLY + 16],
+            gain: Box::new([[0; 64]; 12]),
+            gain_par: Align64([GainPar::NONE; MAX_PLY + 8]),
             line_scores: Vec::new(),
             lines: Vec::new(),
             root_tb: Vec::new(),
@@ -644,7 +657,7 @@ impl Searcher {
         // this is the only one.
         Arc::get_mut(&mut self.tt).expect("TT cleared during a search").clear();
         *self.hist = [[[[0; 64]; 64]; 4]; 2];
-        self.gain.iter_mut().for_each(|g| *g = [0; 64]);
+        *self.gain = [[0; 64]; 12];
         Arc::get_mut(&mut self.sh).expect("histories cleared during a search").clear();
         *self.capt = [[[0; 7]; 64]; 12];
         self.killers = Align64([[0; 2]; MAX_PLY + 4]);
@@ -1574,7 +1587,7 @@ impl Searcher {
         let mut eval;
         let mut raw_eval = -INF;
         if in_check {
-            self.gain_par[ply] = None;
+            self.gain_par[ply].pc = NONE_PC;
         }
         if in_check {
             static_eval = -INF;
@@ -1704,7 +1717,7 @@ impl Searcher {
                 self.stack[ply].mv = 0;
                 self.stack[ply].cont_idx = 0;
                 self.stack[ply].midx = 1;
-                self.gain_par[ply + 1] = None;
+                self.gain_par[ply + 1].pc = NONE_PC;
                 self.hash_hist.push(pos.hash);
                 let v = -self.negamax(&child, -beta, -beta + 1, depth - r, ply + 1, !cut_node);
                 self.hash_hist.pop();
@@ -1783,7 +1796,7 @@ impl Searcher {
                     self.stack[ply].mv = m;
                     self.stack[ply].cont_idx = pc * 64 + mto(m);
                     self.stack[ply].midx = 4;
-                    self.gain_par[ply + 1] = None;
+                    self.gain_par[ply + 1].pc = NONE_PC;
                     self.hash_hist.push(pos.hash);
                     let mut v = -self.qsearch(&child, -pc_beta, -pc_beta + 1, ply + 1);
                     if v >= pc_beta {
@@ -2014,7 +2027,9 @@ impl Searcher {
                         && lmr_d <= tp(P::HistPruneDepth)
                         && hist_score
                             + if on(P::UseGainHistPrune) && on(P::UseGainHist) {
-                                (self.gain[pos.board[mfrom(m)] as usize][mto(m)] - tp(P::GainHpMid)) * tp(P::GainHpMul)
+                                (self.gain[pos.board[mfrom(m)] as usize][mto(m)] - tp(P::GainHpMid) * GAIN_GRAIN)
+                                    * tp(P::GainHpMul)
+                                    / GAIN_GRAIN
                             } else {
                                 0
                             }
@@ -2102,8 +2117,11 @@ impl Searcher {
             self.stack[ply].mv = m;
             self.stack[ply].cont_idx = pc * 64 + mto(m);
             self.stack[ply].midx = legal;
-            self.gain_par[ply + 1] =
-                if quiet && static_eval != -INF { Some((pc as u8, mto(m) as u8, static_eval)) } else { None };
+            self.gain_par[ply + 1] = if quiet && static_eval.abs() < MATE_BOUND {
+                GainPar { pe: static_eval as i16, pc: pc as u8, to: mto(m) as u8 }
+            } else {
+                GainPar::NONE
+            };
             self.hash_hist.push(pos.hash);
             let nodes_before = self.nodes;
             let new_depth = depth - 1 + ext;
@@ -2402,14 +2420,18 @@ impl Searcher {
 
     /// Learns the gain of the quiet move that led to this ply from the
     /// node's static eval (both corrected, mover's view): an average over
-    /// about the last 16 such nodes, the change clamped to +-600 cp.
+    /// about the last 16 such nodes, the change clamped to +-600 cp and stored
+    /// at GAIN_GRAIN precision so small gains don't stick in a +-15 cp deadzone.
     #[inline]
     fn gain_learn(&mut self, ply: usize, eval: i32) {
-        if let Some((pc, to, pe)) = self.gain_par[ply].take() {
-            if eval.abs() < MATE_BOUND && pe.abs() < MATE_BOUND {
+        let gp = &mut self.gain_par[ply];
+        if gp.pc != NONE_PC {
+            let (pc, to, pe) = (gp.pc as usize, gp.to as usize, gp.pe as i32);
+            gp.pc = NONE_PC;
+            if eval.abs() < MATE_BOUND {
                 let g = (-eval - pe).clamp(-600, 600);
-                let a = &mut self.gain[pc as usize][to as usize];
-                *a += (g - *a) / 16;
+                let a = &mut self.gain[pc][to];
+                *a += (g * GAIN_GRAIN - *a) / 16;
             }
         }
     }
@@ -2418,7 +2440,7 @@ impl Searcher {
     #[inline(always)]
     fn gain_order(&self, pos: &Position, m: Move) -> i32 {
         if on(P::UseGainHist) {
-            self.gain[pos.board[mfrom(m)] as usize][mto(m)] * tp(P::GainOrdMul)
+            self.gain[pos.board[mfrom(m)] as usize][mto(m)] * tp(P::GainOrdMul) / GAIN_GRAIN
         } else {
             0
         }
@@ -2657,7 +2679,7 @@ impl Searcher {
             self.tt.prefetch(child.hash);
             legal += 1;
             self.push_acc(ply, pos, &child, m);
-            self.gain_par[ply + 1] = None;
+            self.gain_par[ply + 1].pc = NONE_PC;
             // For the child's continuation correction.
             self.stack[ply].cont_idx = pos.board[mfrom(m)] as usize * 64 + mto(m);
             let score = -self.qsearch(&child, -beta, -alpha, ply + 1);
@@ -2856,6 +2878,26 @@ mod tests {
         for s in [MATE - 3, -(MATE - 4), TB_WIN - 10, -(TB_WIN - 10)] {
             assert_eq!(score_str(s, &pos), score_str_raw(s));
         }
+    }
+
+    /// Fixed-point gain history tracks small consistent eval changes (which
+    /// integer division by 16 previously stuck at 0) and stays within +-600 cp.
+    #[test]
+    fn gain_learn_tracks_small_gains() {
+        crate::attacks::init();
+        crate::nnue::init();
+        let mut s = Searcher::new(1, Arc::new(AtomicBool::new(false)));
+        for _ in 0..64 {
+            s.gain_par[1] = GainPar { pe: 0, pc: 2, to: 28 };
+            // Child eval -10 => mover's gain is +10 cp.
+            s.gain_learn(1, -10);
+        }
+        assert!(s.gain[2][28] > 9 * GAIN_GRAIN && s.gain[2][28] <= 10 * GAIN_GRAIN, "gain {}", s.gain[2][28]);
+        for _ in 0..64 {
+            s.gain_par[1] = GainPar { pe: 0, pc: 3, to: 35 };
+            s.gain_learn(1, -5000);
+        }
+        assert!(s.gain[3][35] <= 600 * GAIN_GRAIN && s.gain[3][35] >= 580 * GAIN_GRAIN);
     }
 }
 
