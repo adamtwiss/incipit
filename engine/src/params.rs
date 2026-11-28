@@ -324,6 +324,8 @@ params! {
     // No null-move pruning at a node whose beta is a draw score (0, or +-1
     // with UseDrawJitter): the side to move would claim the draw.
     UseNmpDrawGuard = "UseNmpDrawGuard", 1, 0, 1, 0;
+    // Extra history bonus depth at a beta cutoff whose eval was <= alpha.
+    UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
