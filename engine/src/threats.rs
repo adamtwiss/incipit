@@ -320,40 +320,69 @@ fn threats_of(pos: &Position, squares: u64, out: &mut [u32; MAX_ACTIVE]) -> usiz
 /// `child`'s.
 ///
 /// A threat changes only if its attacker's piece or attack set changes, or
-/// its victim changes. With C the squares whose contents changed, that
-/// means the attacker stands on C (before or after) or attacks a square of
-/// C (before or after: sliders whose rays pass through C, and any piece
-/// whose victim is on C). For each such square s, with To and Tn its
-/// targets before and after: an attacker that changed (s in C) loses all of
-/// To and gains all of Tn; otherwise it loses To \ Tn, gains Tn \ To, and
-/// both for targets on C (the victim changed). As bitboards, without
-/// branches on the case: removed = To & (!Tn | C | moved), added = Tn & (!To
-/// | C | moved), moved all ones when s is in C.
+/// its victim changes. With C the squares whose contents changed:
+/// - attackers on C lose all old targets and gain all new targets;
+/// - sliders off C can only change if their ray hits some square of C in
+///   `occ_a` (any ray hitting C only in `occ_b` was blocked by a departing
+///   piece of C in `occ_a`, so it already hit C in `occ_a`); tracking diagonal
+///   and orthogonal sliders separately avoids recomputing unaffected queen rays;
+/// - non-sliders off C (pawns, knights, kings) never change attack sets, so
+///   they only lose/gain the non-king targets in C that they attack.
 #[inline(always)]
 pub fn delta_masks(pos: &Position, child: &Position, mut f: impl FnMut(usize, u64, u64)) {
-    let mut c = (pos.colors[0] ^ child.colors[0]) | (pos.colors[1] ^ child.colors[1]);
-    for pt in 0..6 {
-        c |= pos.pieces[pt] ^ child.pieces[pt];
-    }
+    let c =
+        (pos.colors[0] ^ child.colors[0]) | (pos.colors[1] ^ child.colors[1]) | (pos.pieces[KING] ^ child.pieces[KING]);
     let (occ_a, occ_b) = (pos.occ(), child.occ());
     // Targets: occupied squares other than kings (never victims).
     let (vic_a, vic_b) = (occ_a & !pos.pieces[KING], occ_b & !child.pieces[KING]);
-    let mut s = c;
+
+    let mut sd = 0u64;
+    let mut so = 0u64;
     let mut sq = c;
     while sq != 0 {
-        let x = sq.trailing_zeros() as usize;
+        let y = sq.trailing_zeros() as usize;
         sq &= sq - 1;
-        s |= pos.attackers_to(x, occ_a) | child.attackers_to(x, occ_b);
+        let bit = 1u64 << y;
+        let to = if occ_a & bit != 0 { attacks(pos.board[y], y, occ_a) & vic_a } else { 0 };
+        let tn = if occ_b & bit != 0 { attacks(child.board[y], y, occ_b) & vic_b } else { 0 };
+        f(y, to, tn);
+
+        sd |= bishop_attacks(y, occ_a);
+        so |= rook_attacks(y, occ_a);
+
+        // Non-sliders off C attacking a non-king victim on y.
+        let rem_y = bit & vic_a;
+        let add_y = bit & vic_b;
+        if (rem_y | add_y) != 0 {
+            let mut ns = ((pawn_attacks(WHITE, y) & pos.pcs(BLACK, PAWN))
+                | (pawn_attacks(BLACK, y) & pos.pcs(WHITE, PAWN))
+                | (knight_attacks(y) & pos.pieces[KNIGHT])
+                | (king_attacks(y) & pos.pieces[KING]))
+                & !c;
+            while ns != 0 {
+                let x = ns.trailing_zeros() as usize;
+                ns &= ns - 1;
+                f(x, rem_y, add_y);
+            }
+        }
     }
-    s &= occ_a | occ_b;
-    while s != 0 {
-        let x = s.trailing_zeros() as usize;
-        s &= s - 1;
-        let bit = 1u64 << x;
-        let to = if occ_a & bit != 0 { attacks(pos.board[x], x, occ_a) & vic_a } else { 0 };
-        let tn = if occ_b & bit != 0 { attacks(child.board[x], x, occ_b) & vic_b } else { 0 };
-        let moved = 0u64.wrapping_sub((c >> x) & 1);
-        f(x, to & (!tn | c | moved), tn & (!to | c | moved));
+
+    sd &= (pos.pieces[BISHOP] | pos.pieces[QUEEN]) & !c;
+    while sd != 0 {
+        let x = sd.trailing_zeros() as usize;
+        sd &= sd - 1;
+        let to = bishop_attacks(x, occ_a) & vic_a;
+        let tn = bishop_attacks(x, occ_b) & vic_b;
+        f(x, to & (!tn | c), tn & (!to | c));
+    }
+
+    so &= (pos.pieces[ROOK] | pos.pieces[QUEEN]) & !c;
+    while so != 0 {
+        let x = so.trailing_zeros() as usize;
+        so &= so - 1;
+        let to = rook_attacks(x, occ_a) & vic_a;
+        let tn = rook_attacks(x, occ_b) & vic_b;
+        f(x, to & (!tn | c), tn & (!to | c));
     }
 }
 
