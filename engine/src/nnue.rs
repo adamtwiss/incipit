@@ -998,74 +998,6 @@ fn row8(n: &Network, f: usize, h: usize) -> &[i8] {
     &n.ppw8[f * h..(f + 1) * h]
 }
 
-/// v += r or v -= r for an i8 row, 32 values at a time.
-#[inline(always)]
-fn add_row8(v: &mut [i16], r: &[i8], add: bool) {
-    for (y, w) in v.chunks_exact_mut(32).zip(r.chunks_exact(32)) {
-        let mut a: [i16; 32] = (*y).try_into().unwrap();
-        let w: [i8; 32] = (*w).try_into().unwrap();
-        if add {
-            for k in 0..32 {
-                a[k] = a[k].wrapping_add(w[k] as i16);
-            }
-        } else {
-            for k in 0..32 {
-                a[k] = a[k].wrapping_sub(w[k] as i16);
-            }
-        }
-        y.copy_from_slice(&a);
-    }
-}
-
-/// dst = src + Σ adds − Σ subs (i16 rows) + Σ adds8 − Σ subs8 (i8 pawn-pair
-/// rows), in one pass: 32 values at a time held while every row is applied
-/// (the move's own rows plus the pawn pairs that change).
-#[inline(always)]
-fn add_sub_rows8(dst: &mut [i16], src: &[i16], adds: &[&[i16]], subs: &[&[i16]], adds8: &[&[i8]], subs8: &[&[i8]]) {
-    const C: usize = 32;
-    let h = dst.len();
-    assert!(src.len() >= h && h.is_multiple_of(C));
-    for r in adds.iter().chain(subs) {
-        assert!(r.len() >= h);
-    }
-    for r in adds8.iter().chain(subs8) {
-        assert!(r.len() >= h);
-    }
-    let mut o = 0;
-    // Safe: every row and src hold at least h values (checked above), and o + C <= h.
-    unsafe {
-        while o < h {
-            let mut x: [i16; C] = *(src.as_ptr().add(o) as *const [i16; C]);
-            for a in adds {
-                let w = &*(a.as_ptr().add(o) as *const [i16; C]);
-                for k in 0..C {
-                    x[k] = x[k].wrapping_add(w[k]);
-                }
-            }
-            for s in subs {
-                let w = &*(s.as_ptr().add(o) as *const [i16; C]);
-                for k in 0..C {
-                    x[k] = x[k].wrapping_sub(w[k]);
-                }
-            }
-            for a in adds8 {
-                let w = &*(a.as_ptr().add(o) as *const [i8; C]);
-                for k in 0..C {
-                    x[k] = x[k].wrapping_add(w[k] as i16);
-                }
-            }
-            for s in subs8 {
-                let w = &*(s.as_ptr().add(o) as *const [i8; C]);
-                for k in 0..C {
-                    x[k] = x[k].wrapping_sub(w[k] as i16);
-                }
-            }
-            *(dst.as_mut_ptr().add(o) as *mut [i16; C]) = x;
-            o += C;
-        }
-    }
-}
-
 #[inline(never)]
 fn refresh_persp<const H: usize>(acc: &mut Acc, n: &Network, p: usize, pos: &Position) {
     let h = hidden::<H>(n);
@@ -1087,7 +1019,15 @@ fn refresh_persp<const H: usize>(acc: &mut Acc, n: &Network, p: usize, pos: &Pos
             }
         }
     }
-    add_threats(v, n, h, p, pos, ki.1);
+    if let Some(var) = n.thr {
+        let mut t = [0u32; crate::threats::MAX_ACTIVE];
+        let k = crate::threats::active_into(var, pos, p, ki.1, &mut t);
+        for &f in &t[..k] {
+            for (x, &w) in v.iter_mut().zip(thr_row(n, f, h)) {
+                *x = x.wrapping_add(w as i16);
+            }
+        }
+    }
 }
 
 /// Threat feature f's i8 row.
@@ -1095,17 +1035,6 @@ fn refresh_persp<const H: usize>(acc: &mut Acc, n: &Network, p: usize, pos: &Pos
 fn thr_row(n: &Network, f: u32, h: usize) -> &[i8] {
     let f = f as usize;
     &n.thrw8[f * h..(f + 1) * h]
-}
-
-/// v += every active threat row of `pos` for perspective p (mirror xor).
-#[inline]
-fn add_threats(v: &mut [i16], n: &Network, h: usize, p: usize, pos: &Position, xor: usize) {
-    let Some(var) = n.thr else { return };
-    let mut t = [0u32; crate::threats::MAX_ACTIVE];
-    let k = crate::threats::active_into(var, pos, p, xor, &mut t);
-    for &f in &t[..k] {
-        add_row8(v, thr_row(n, f, h), true);
-    }
 }
 
 /// Whether `update` rebuilds perspective p through the refresh cache: the
@@ -1117,73 +1046,33 @@ fn refreshes(n: &Network, p: usize, pos: &Position, m: Move) -> bool {
 }
 
 /// Rebuilds perspective p of `acc` for `pos` through the cache entry for p's
-/// king bucket and mirror state: the entry's rows plus the pieces added and
-/// minus those removed since it was last used, written back to the entry and
-/// to acc.
+/// king bucket and mirror state: the entry's rows plus the pieces and pawn
+/// pairs added and minus those removed since it was last used, written back to
+/// the entry, then combined with active threats into acc.
 #[inline(never)]
 fn refresh_cached<const H: usize>(acc: &mut Acc, n: &Network, p: usize, pos: &Position, cache: &mut RefreshCache) {
+    use std::mem::MaybeUninit;
     let h = hidden::<H>(n);
     let ki = kinfo(n, p, pos.king_sq(p));
     let idx = (p * n.nkb + ki.0 / 768) * 2 + (ki.1 != 0) as usize;
-    let e = &mut cache.entries[idx];
-    // The pawn pairs that changed since the entry was last used (pair rows
-    // don't depend on the king bucket, so this entry's are still right for its
-    // pawns).
-    if n.pp {
-        let old = (e.bb[make_pc(PAWN, WHITE) as usize], e.bb[make_pc(PAWN, BLACK) as usize]);
-        let new = (pos.pcs(WHITE, PAWN), pos.pcs(BLACK, PAWN));
-        if old != new {
-            let v = &mut e.acc[..h];
-            crate::pawnpairs::delta(n.ppw, old, new, p, ki.1, |f, add| add_row8(v, row8(n, f, h), add));
-        }
-    }
-    // Feature rows to add and subtract (at most 32 pieces each way).
-    let mut adds = [0usize; 32];
-    let mut subs = [0usize; 32];
-    let (mut na, mut ns) = (0, 0);
-    for c in 0..2 {
-        for pt in 0..6 {
-            let pc = make_pc(pt, c);
-            let cur = pos.pieces[pt] & pos.colors[c];
-            let old = e.bb[pc as usize];
-            for sq in Bits(cur & !old) {
-                adds[na] = feat(p, ki, pc, sq);
-                na += 1;
-            }
-            for sq in Bits(old & !cur) {
-                subs[ns] = feat(p, ki, pc, sq);
-                ns += 1;
-            }
-            e.bb[pc as usize] = cur;
-        }
-    }
-    // Two one-pass kernel calls: the entry += its piece deltas (in place),
-    // then acc = entry + the threat rows (entries hold piece and pair rows
-    // only), so each accumulator value is loaded and stored once per call
-    // rather than once per row.
-    let mut a16 = [std::ptr::null::<i16>(); 32];
-    let mut s16 = [std::ptr::null::<i16>(); 32];
-    for (d, &f) in a16.iter_mut().zip(&adds[..na]) {
-        *d = row(n, f, h).as_ptr();
-    }
-    for (d, &f) in s16.iter_mut().zip(&subs[..ns]) {
-        *d = row(n, f, h).as_ptr();
-    }
-    // Safe: in place (each block is loaded before it is stored); every row
-    // holds h values.
-    unsafe { (n.rows)(e.acc.as_mut_ptr(), e.acc.as_ptr(), h, &a16[..na], &s16[..ns], &[], &[]) };
-    let mut a8 = [std::ptr::null::<i8>(); crate::threats::MAX_ACTIVE];
+    let src = sync_entry(n, h, p, pos, &mut cache.entries[idx]);
+    let mut a8 = [MaybeUninit::<*const i8>::uninit(); crate::threats::MAX_ACTIVE];
     let mut k = 0;
     if let Some(var) = n.thr {
         let mut t = [0u32; crate::threats::MAX_ACTIVE];
         k = crate::threats::active_into(var, pos, p, ki.1, &mut t);
         for (d, &f) in a8.iter_mut().zip(&t[..k]) {
-            *d = thr_row(n, f, h).as_ptr();
+            let r = thr_row(n, f, h).as_ptr();
+            prefetch_row(r, h);
+            *d = MaybeUninit::new(r);
         }
     }
-    // Safe: acc and the entry are distinct buffers of h values; every row
-    // holds h values.
-    unsafe { (n.rows)(acc.side_mut(p, h).as_mut_ptr(), e.acc.as_ptr(), h, &[], &[], &a8[..k], &[]) };
+    // Safe: acc and the entry are distinct buffers of h values; the first k
+    // entries were written and every row holds h values.
+    unsafe {
+        let a8 = &*(&a8[..k] as *const [MaybeUninit<*const i8>] as *const [*const i8]);
+        (n.rows)(acc.side_mut(p, h).as_mut_ptr(), src, h, &[], &[], a8, &[]);
+    }
 }
 
 #[inline(never)]
@@ -1270,7 +1159,11 @@ fn update_thr<const H: usize>(
         let new = (child.pcs(WHITE, PAWN), child.pcs(BLACK, PAWN));
         for p in 0..2 {
             if !bucket[p] {
-                crate::pawnpairs::delta(n.ppw, old, new, p, ki[p].1, |f, add| push(p, add, row8(n, f, h).as_ptr()));
+                crate::pawnpairs::delta(n.ppw, old, new, p, ki[p].1, |f, add| {
+                    let r = row8(n, f, h).as_ptr();
+                    prefetch_row(r, h);
+                    push(p, add, r);
+                });
             }
         }
     }
@@ -1379,21 +1272,34 @@ fn entry_index(n: &Network, p: usize, pos: &Position) -> usize {
     (p * n.nkb + ki.0 / 768) * 2 + (ki.1 != 0) as usize
 }
 
-/// Brings that entry (`e`) up to pos's pieces and pawn pairs, in place, and
-/// returns its values.
+/// Brings that entry (`e`) up to pos's pieces and pawn pairs, in one pass in
+/// place, and returns its values.
 #[inline(always)]
 fn sync_entry(n: &Network, h: usize, p: usize, pos: &Position, e: &mut CacheEntry) -> *const i16 {
+    use std::mem::MaybeUninit;
     let ki = kinfo(n, p, pos.king_sq(p));
+    let mut a8 = [MaybeUninit::<*const i8>::uninit(); crate::pawnpairs::MAX_ACTIVE];
+    let mut s8 = [MaybeUninit::<*const i8>::uninit(); crate::pawnpairs::MAX_ACTIVE];
+    let (mut na8, mut ns8) = (0, 0);
     if n.pp {
         let old = (e.bb[make_pc(PAWN, WHITE) as usize], e.bb[make_pc(PAWN, BLACK) as usize]);
         let new = (pos.pcs(WHITE, PAWN), pos.pcs(BLACK, PAWN));
         if old != new {
-            let v = &mut e.acc[..h];
-            crate::pawnpairs::delta(n.ppw, old, new, p, ki.1, |f, add| add_row8(v, row8(n, f, h), add));
+            crate::pawnpairs::delta(n.ppw, old, new, p, ki.1, |f, add| {
+                let r = row8(n, f, h).as_ptr();
+                prefetch_row(r, h);
+                if add {
+                    a8[na8] = MaybeUninit::new(r);
+                    na8 += 1;
+                } else {
+                    s8[ns8] = MaybeUninit::new(r);
+                    ns8 += 1;
+                }
+            });
         }
     }
-    let mut adds = [std::ptr::null::<i16>(); 32];
-    let mut subs = [std::ptr::null::<i16>(); 32];
+    let mut adds = [MaybeUninit::<*const i16>::uninit(); 32];
+    let mut subs = [MaybeUninit::<*const i16>::uninit(); 32];
     let (mut na, mut ns) = (0, 0);
     for c in 0..2 {
         for pt in 0..6 {
@@ -1401,19 +1307,34 @@ fn sync_entry(n: &Network, h: usize, p: usize, pos: &Position, e: &mut CacheEntr
             let cur = pos.pieces[pt] & pos.colors[c];
             let old = e.bb[pc as usize];
             for sq in Bits(cur & !old) {
-                adds[na] = row(n, feat(p, ki, pc, sq), h).as_ptr();
+                adds[na] = MaybeUninit::new(row(n, feat(p, ki, pc, sq), h).as_ptr());
                 na += 1;
             }
             for sq in Bits(old & !cur) {
-                subs[ns] = row(n, feat(p, ki, pc, sq), h).as_ptr();
+                subs[ns] = MaybeUninit::new(row(n, feat(p, ki, pc, sq), h).as_ptr());
                 ns += 1;
             }
             e.bb[pc as usize] = cur;
         }
     }
-    // Safe: in place (each block is loaded before it is stored); every row
-    // holds h values.
-    unsafe { (n.rows)(e.acc.as_mut_ptr(), e.acc.as_ptr(), h, &adds[..na], &subs[..ns], &[], &[]) };
+    if (na | ns | na8 | ns8) != 0 {
+        // Safe: in place (each block is loaded before it is stored); the first
+        // na/ns/na8/ns8 entries were written and every row holds h values.
+        unsafe {
+            let init16 =
+                |r: &[MaybeUninit<*const i16>]| &*(r as *const [MaybeUninit<*const i16>] as *const [*const i16]);
+            let init8 = |r: &[MaybeUninit<*const i8>]| &*(r as *const [MaybeUninit<*const i8>] as *const [*const i8]);
+            (n.rows)(
+                e.acc.as_mut_ptr(),
+                e.acc.as_ptr(),
+                h,
+                init16(&adds[..na]),
+                init16(&subs[..ns]),
+                init8(&a8[..na8]),
+                init8(&s8[..ns8]),
+            );
+        }
+    }
     e.acc.as_ptr()
 }
 
@@ -1787,26 +1708,40 @@ fn update_pawns<const H: usize>(
         }
         // At most two pawns leave (the mover and a captured pawn), each with
         // at most 17 partners, and one arrives.
+        use std::mem::MaybeUninit;
         const M: usize = 34;
-        let (mut a8, mut s8): ([&[i8]; M], [&[i8]; M]) = ([&[]; M], [&[]; M]);
+        let mut a8 = [MaybeUninit::<*const i8>::uninit(); M];
+        let mut s8 = [MaybeUninit::<*const i8>::uninit(); M];
         let (mut ka, mut ks) = (0, 0);
         crate::pawnpairs::delta(n.ppw, old, new, p, ki.1, |f, add| {
+            let r = row8(n, f, h).as_ptr();
+            prefetch_row(r, h);
             if add {
-                a8[ka] = row8(n, f, h);
+                a8[ka] = MaybeUninit::new(r);
                 ka += 1;
             } else {
-                s8[ks] = row8(n, f, h);
+                s8[ks] = MaybeUninit::new(r);
                 ks += 1;
             }
         });
-        let a0 = row(n, feat(p, ki, add.0, add.1), h);
-        let s0 = row(n, feat(p, ki, subs[0].0, subs[0].1), h);
-        let (src, dst) = (parent.side(p, h), acc.side_mut(p, h));
-        if ns == 1 {
-            add_sub_rows8(dst, src, &[a0], &[s0], &a8[..ka], &s8[..ks]);
-        } else {
-            let s1 = row(n, feat(p, ki, subs[1].0, subs[1].1), h);
-            add_sub_rows8(dst, src, &[a0], &[s0, s1], &a8[..ka], &s8[..ks]);
+        let a16 = [row(n, feat(p, ki, add.0, add.1), h).as_ptr()];
+        let s16 = [
+            row(n, feat(p, ki, subs[0].0, subs[0].1), h).as_ptr(),
+            row(n, feat(p, ki, subs[1].0, subs[1].1.min(63)), h).as_ptr(),
+        ];
+        // Safe: the first ka/ks entries were written; every row and both sides
+        // of the accumulators hold h values.
+        unsafe {
+            let init8 = |r: &[MaybeUninit<*const i8>]| &*(r as *const [MaybeUninit<*const i8>] as *const [*const i8]);
+            (n.rows)(
+                acc.side_mut(p, h).as_mut_ptr(),
+                parent.side(p, h).as_ptr(),
+                h,
+                &a16,
+                &s16[..ns],
+                init8(&a8[..ka]),
+                init8(&s8[..ks]),
+            );
         }
     }
 }
