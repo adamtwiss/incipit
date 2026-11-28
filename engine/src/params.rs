@@ -324,6 +324,9 @@ params! {
     // No null-move pruning at a node whose beta is a draw score (0, or +-1
     // with UseDrawJitter): the side to move would claim the draw.
     UseNmpDrawGuard = "UseNmpDrawGuard", 1, 0, 1, 0;
+    // Negative extension (-1) for a non-singular TT move at an expected cut
+    // node even when tt_score < beta.
+    UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
