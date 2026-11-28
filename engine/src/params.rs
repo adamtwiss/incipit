@@ -106,6 +106,10 @@ params! {
     // A reduced search that beats the best score so far by more than LmrDeeper is
     // re-searched one ply deeper than the full depth.
     LmrDeeper = "LmrDeeper", 86, 10, 200, 10;
+    // A root move that was best within the last RootFormerIts iterations is
+    // not reduced. 8: where its measured error rate is still some 25 times
+    // that of a never-best move.
+    RootFormerIts = "RootFormerIts", 8, 1, 30, 2;
     CevLmrMargin = "CevLmrMargin", 8, -100, 200, 10;
     CevLmrMore = "CevLmrMore", 55, 20, 400, 15;
     // A second ply less where the child eval is at least alpha + CevLess2
@@ -265,6 +269,7 @@ params! {
     UseLmr = "UseLmr", 1, 0, 1, 0;
     UseLmrCutNoTt = "UseLmrCutNoTt", 1, 0, 1, 0;
     UseLmrDeeper = "UseLmrDeeper", 1, 0, 1, 0;
+    UseRootFormer = "UseRootFormer", 1, 0, 1, 0;
     UseTtPv = "UseTtPv", 1, 0, 1, 0;
     UseTtPvKeep = "UseTtPvKeep", 1, 0, 1, 0;
     UseQsSee = "UseQsSee", 1, 0, 1, 0;

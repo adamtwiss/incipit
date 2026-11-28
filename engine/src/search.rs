@@ -334,6 +334,8 @@ pub struct Searcher {
     pv: Box<[[Move; MAX_PLY + 2]; MAX_PLY + 2]>,
     lmr: Box<[[i32; 64]; 64]>,
     root_node_counts: Box<[[u64; 64]; 64]>,
+    /// Per root move, the last iteration in which it was the best move (0: never).
+    root_best_iter: Box<[[i32; 64]; 64]>,
     acc: Vec<Acc>,
     /// Per ply, what its accumulator is made from, so the update can wait
     /// until a position at or below that ply is evaluated: about a third of
@@ -620,6 +622,7 @@ impl Searcher {
             thread_id: 0,
             helper_slots: Arc::new([]),
             root_node_counts: Box::new([[0; 64]; 64]),
+            root_best_iter: Box::new([[0; 64]; 64]),
             stats: Stats::default(),
             acc: vec![Acc::new(); MAX_PLY + 8],
             lazy: vec![LazyAcc { pos: Position::empty(), m: 0, state: ACC_DONE }; MAX_PLY + 8],
@@ -1042,6 +1045,9 @@ impl Searcher {
         self.pt.hit_seen = false;
         self.root_pos = *root;
         for r in self.root_node_counts.iter_mut() {
+            *r = [0; 64];
+        }
+        for r in self.root_best_iter.iter_mut() {
             *r = [0; 64];
         }
         // fallback move, and the number of root moves (MultiPV can't report more lines)
@@ -2211,6 +2217,15 @@ impl Searcher {
                         r -= ch / tp(P::CapLmrDiv);
                     }
                     r = r.clamp(0, (new_depth - 1).max(0));
+                    // A root move that was the best move in a recent iteration
+                    // is not reduced: reduced, it fails low wrongly some 25
+                    // times as often as a root move that never was best.
+                    if root && on(P::UseRootFormer) {
+                        let it = self.root_best_iter[mfrom(m)][mto(m)];
+                        if it > 0 && self.root_depth - it <= tp(P::RootFormerIts) {
+                            r = 0;
+                        }
+                    }
                 }
                 if r > 0 {
                     self.stats.lmr_searches += 1;
@@ -2248,6 +2263,7 @@ impl Searcher {
                     self.pv_len[ply] = cl + 1;
                     if root {
                         self.root_best = m;
+                        self.root_best_iter[mfrom(m)][mto(m)] = self.root_depth;
                         self.root_best_score = score;
                     }
                     if alpha >= beta {
