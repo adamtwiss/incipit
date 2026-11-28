@@ -327,6 +327,8 @@ params! {
     // Negative extension (-1) for a non-singular TT move at an expected cut
     // node even when tt_score < beta.
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
+    // Extra history bonus depth at a beta cutoff whose eval was <= alpha.
+    UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
