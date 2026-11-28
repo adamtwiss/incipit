@@ -331,6 +331,8 @@ params! {
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
     // Clamp the net RFP margin at or above RfpMinMargin.
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
+    // Extra history bonus depth at a beta cutoff whose eval was <= alpha.
+    UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
