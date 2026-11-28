@@ -2604,6 +2604,15 @@ impl Searcher {
                     self.no_nmp_ply = saved;
                     return if self.stopped { 0 } else { v };
                 }
+                if !horizon && !self.hx_block && !pv_node && best - beta < tp(P::SpDeep) && best.abs() < MATE_BOUND {
+                    let saved = self.no_nmp_ply;
+                    self.no_nmp_ply = ply;
+                    self.hx_block = true;
+                    let v = self.negamax(pos, beta - 1, beta, 1, ply, false);
+                    self.hx_block = false;
+                    self.no_nmp_ply = saved;
+                    return if self.stopped { 0 } else { v };
+                }
                 return best;
             }
             if best > alpha {

@@ -131,6 +131,9 @@ params! {
     // close cut (HxCorr 0) beat close cuts on a large correction (25, 40).
     HxMargin = "HxMargin", 10, 0, 100, 5;
     HxCorr = "HxCorr", 0, 0, 120, 8;
+    // The same for a stand-pat cut away from the horizon (below the
+    // quiescence root, or in a razoring search) less than SpDeep above beta.
+    SpDeep = "SpDeep", 10, 0, 100, 5;
     RfpDepth = "RfpDepth", 7, 3, 12, 1;
     // Null move needs static_eval >= beta - NmpDepthMul * depth + NmpMarginBase.
     NmpDepthMul = "NmpDepthMul", 24, 0, 60, 3;
