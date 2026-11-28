@@ -2659,7 +2659,7 @@ impl Searcher {
                 let ct = pos.captured_type(m);
                 let pc = pos.board[mfrom(m)] as usize;
                 (1 << 20) + see_vals()[ct.min(5)] * 16 * (ct < 6) as i32 - see_vals()[pc_type(pc as u8)]
-                    + if is_promo(m) { 8000 } else { 0 }
+                    + if is_promo(m) && promo_pt(m) == QUEEN { 8000 } else { 0 }
             } else {
                 self.hist[pos.stm][th(threats, mfrom(m), mto(m))][mfrom(m)][mto(m)] as i32
             };
