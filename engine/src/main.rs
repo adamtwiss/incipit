@@ -620,12 +620,16 @@ fn main() {
 
     let stop = Arc::new(AtomicBool::new(false));
     let searching = Arc::new(AtomicBool::new(false));
+    // Set by the main thread while it runs a go, so every command queued
+    // before that go has been handled.
+    let started = Arc::new(AtomicBool::new(false));
     let ponder_hit = Arc::new(AtomicU64::new(0));
     let (tx, rx) = mpsc::channel::<String>();
     {
         let stop = stop.clone();
         let ponder_hit = ponder_hit.clone();
         let searching = searching.clone();
+        let started = started.clone();
         std::thread::spawn(move || {
             let stdin = std::io::stdin();
             let mut line = String::new();
@@ -648,7 +652,20 @@ fn main() {
                         let _ = tx.send(cmd);
                         break;
                     }
-                    "isready" if searching.load(Ordering::SeqCst) => println!("readyok"),
+                    "isready" if searching.load(Ordering::SeqCst) => {
+                        // Answer here only once the search has started: before
+                        // that, commands ahead of this one (uci, setoption...)
+                        // may still be queued, and readyok must follow their
+                        // replies. If the search ends first, queue it instead.
+                        while searching.load(Ordering::SeqCst) && !started.load(Ordering::SeqCst) {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                        if started.load(Ordering::SeqCst) {
+                            println!("readyok");
+                        } else {
+                            let _ = tx.send(cmd);
+                        }
+                    }
                     "go" => {
                         // The previous search may still be running (e.g. a
                         // stop it hasn't seen yet, then this go): resetting the
@@ -845,7 +862,9 @@ fn main() {
             }
             "position" => uci.set_position(&toks),
             "go" => {
+                started.store(true, Ordering::SeqCst);
                 uci.go(&toks);
+                started.store(false, Ordering::SeqCst);
                 searching.store(false, Ordering::SeqCst);
             }
             "d" => println!("{}", uci.pos.to_fen()),
