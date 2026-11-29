@@ -48,7 +48,7 @@ rule: check-rust net
 # advertised (required for OpenBench SPSA to setoption them). Normal `make` keeps
 # them hidden. Point OpenBench's Incipit build command at `make openbench`.
 openbench: TUNE := 1
-openbench: rule
+openbench: pgo
 
 # PGO build (profile-guided optimization): build instrumented, profile with
 # `bench`, rebuild with the profile. Uses rustc's own PGO flags and the
@@ -56,12 +56,17 @@ openbench: rule
 # llvm-profdata must match rustc's LLVM major version). Without llvm-profdata
 # it falls back to the normal build. Separate target dirs keep the normal
 # build's cache intact.
-PROFDATA := $(firstword $(wildcard $(shell rustc --print sysroot 2>/dev/null)/lib/rustlib/*/bin/llvm-profdata) $(shell command -v llvm-profdata 2>/dev/null))
+# A system llvm-profdata is used only when its LLVM major version matches
+# rustc's: a profile merged by another LLVM may be unreadable to rustc.
+RUSTC_LLVM := $(shell rustc -vV 2>/dev/null | sed -n 's/^LLVM version: \([0-9]*\).*/\1/p')
+SYS_PROFDATA := $(shell command -v llvm-profdata 2>/dev/null)
+SYS_PROFDATA_OK := $(if $(SYS_PROFDATA),$(if $(filter $(RUSTC_LLVM),$(shell $(SYS_PROFDATA) --version 2>/dev/null | sed -n 's/.*LLVM version \([0-9]*\).*/\1/p')),$(SYS_PROFDATA)))
+PROFDATA := $(firstword $(wildcard $(shell rustc --print sysroot 2>/dev/null)/lib/rustlib/*/bin/llvm-profdata) $(SYS_PROFDATA_OK))
 PGO_DIR := $(abspath target/pgo-data)
 pgo: check-rust net
 ifeq ($(PROFDATA),)
-	@echo "Warning: llvm-profdata not found (rustup component add llvm-tools); building without PGO"
-	$(MAKE) rule
+	@echo "Warning: no llvm-profdata matching rustc's LLVM (rustup component add llvm-tools); building without PGO"
+	$(MAKE) rule TUNE=$(TUNE)
 else
 	rm -rf $(PGO_DIR)
 	EVALFILE=$(abspath $(EVALFILE)) RUSTFLAGS="$(RUSTFLAGS) -Cprofile-generate=$(PGO_DIR)" cargo rustc --release --target-dir target/pgo-gen$(if $(TUNE), --features tune) -- --emit link=$(NAME)-pgo-gen
