@@ -149,6 +149,10 @@ params! {
     // (0: any eval at or above beta).
     NmpEvalCap = "NmpEvalCap", 4, 0, 6, 1;
     NmpEvalMin = "NmpEvalMin", 12, 0, 100, 5;
+    // The null-move draw guard applies only below this eval margin over the
+    // draw-score beta. 300: above it the blocked null-move cuts were wrong 9
+    // times in 366k in game positions (0.1 to 0.5% below it).
+    NmpDrawGuardEval = "NmpDrawGuardEval", 300, 0, 3000, 50;
     SeMul = "SeMul", 42, 8, 64, 2;
     CapLmrDiv = "CapLmrDiv", 5411, 1000, 16000, 700;
     TmSoftDiv = "TmSoftDiv", 28, 12, 40, 1;

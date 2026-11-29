@@ -1724,7 +1724,12 @@ impl Searcher {
                 // at a draw score alpha the side to move here has beta at the
                 // draw score and the other side beta one above it, so only
                 // the claiming side is excluded.
-                && !(on(P::UseNmpDrawGuard) && beta.abs() == on(P::UseDrawJitter) as i32)
+                // The guard is for evals near the draw score: with the eval
+                // NmpDrawGuardEval or more above it, a null-move cut at the
+                // draw bound is as reliable as anywhere else.
+                && !(on(P::UseNmpDrawGuard)
+                    && beta.abs() == on(P::UseDrawJitter) as i32
+                    && eval < beta + tp(P::NmpDrawGuardEval))
             {
                 self.stats.nmp_tries += 1;
                 let r = tp(P::NmpBase) + depth / 3 + ((eval - beta) / tp(P::NmpEvalDiv)).min(tp(P::NmpEvalCap));
