@@ -2211,6 +2211,15 @@ impl Searcher {
                         r -= ch / tp(P::CapLmrDiv);
                     }
                     r = r.clamp(0, (new_depth - 1).max(0));
+                    // A root move that has taken a large share of the search's
+                    // nodes so far is not reduced: reduced, it fails low wrongly
+                    // some 15 to 40 times as often as the small ones.
+                    if root
+                        && on(P::UseRootShare)
+                        && self.root_node_counts[mfrom(m)][mto(m)] * 100 >= self.nodes * tp(P::RootSharePct) as u64
+                    {
+                        r = 0;
+                    }
                 }
                 if r > 0 {
                     self.stats.lmr_searches += 1;
