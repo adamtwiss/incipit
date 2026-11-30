@@ -458,6 +458,8 @@ pub struct SharedHist {
     corr_cont: [[AtomicI32; 768]; 2],
     /// The same keyed by our own move two plies back.
     corr_cont2: [[AtomicI32; 768]; 2],
+    /// King-pawn correction: by side to move and pawns + both kings hash.
+    corr_kp: [[AtomicI32; CORR_SIZE]; 2],
 }
 
 impl SharedHist {
@@ -476,6 +478,7 @@ impl SharedHist {
             .chain(self.corr_np.iter().flatten().flatten())
             .chain(self.corr_cont.iter().flatten())
             .chain(self.corr_cont2.iter().flatten())
+            .chain(self.corr_kp.iter().flatten())
             .map(|x| x.load(Ordering::Relaxed).abs())
             .max()
             .unwrap();
@@ -927,6 +930,10 @@ impl Searcher {
         if on(P::UseCorrCont2) {
             c += tp(P::CorrCont2Weight) * self.sh.corr_cont2[pos.stm][prev2].load(Ordering::Relaxed);
         }
+        if on(P::UseCorrKp) {
+            c += tp(P::CorrKpWeight)
+                * self.sh.corr_kp[pos.stm][(pos.king_pawn_key() as usize) & m].load(Ordering::Relaxed);
+        }
         Self::damp(pos, raw + c / (128 * CORR_GRAIN)).clamp(-MATE_BOUND + 1, MATE_BOUND - 1)
     }
 
@@ -957,6 +964,9 @@ impl Searcher {
         }
         if on(P::UseCorrCont2) && prev2 != 0 {
             f(&self.sh.corr_cont2[pos.stm][prev2]);
+        }
+        if on(P::UseCorrKp) {
+            f(&self.sh.corr_kp[pos.stm][(pos.king_pawn_key() as usize) & m]);
         }
     }
 

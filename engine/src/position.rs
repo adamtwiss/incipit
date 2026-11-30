@@ -416,6 +416,13 @@ impl Position {
     pub fn king_sq(&self, c: usize) -> usize {
         lsb(self.pcs(c, KING))
     }
+    /// Zobrist hash of both sides' pawns and kings (for king-pawn eval correction).
+    #[inline(always)]
+    pub fn king_pawn_key(&self) -> u64 {
+        self.pawn_key
+            ^ zob_piece(make_pc(KING, WHITE) as usize, self.king_sq(WHITE))
+            ^ zob_piece(make_pc(KING, BLACK) as usize, self.king_sq(BLACK))
+    }
 
     #[inline(always)]
     fn put(&mut self, pc: u8, sq: usize) {

@@ -229,6 +229,8 @@ params! {
     CorrContWeight = "CorrContWeight", 62, 0, 256, 13;
     // Weight of the continuation correction keyed by our own move two plies back.
     CorrCont2Weight = "CorrCont2Weight", 69, 0, 256, 13;
+    // Weight of the king-pawn correction (keyed by pawns + both kings).
+    CorrKpWeight = "CorrKpWeight", 64, 0, 256, 13;
     // Network output multiplier in percent, applied to every search eval. Lets a
     // net trained on differently scaled labels be run at Incipit's eval scale
     // (which the pruning margins and other cp thresholds are tuned to) without
@@ -327,6 +329,8 @@ params! {
     // Negative extension (-1) for a non-singular TT move at an expected cut
     // node even when tt_score < beta.
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
+    // King-pawn correction history (pawns + both kings).
+    UseCorrKp = "UseCorrKp", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
