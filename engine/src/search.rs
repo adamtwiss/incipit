@@ -2129,7 +2129,7 @@ impl Searcher {
                     self.stats.se_negative += 1;
                 } else if on(P::UseSeCutNeg1) && cut_node {
                     // Not singular at an expected cut node even with tt_score < beta.
-                    ext = -1;
+                    ext = if on(P::UseSeCutNeg2) { -2 } else { -1 };
                     self.stats.se_negative += 1;
                 }
             }
