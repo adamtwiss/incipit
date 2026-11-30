@@ -1727,7 +1727,11 @@ impl Searcher {
                 && !(on(P::UseNmpDrawGuard) && beta.abs() == on(P::UseDrawJitter) as i32)
             {
                 self.stats.nmp_tries += 1;
-                let r = tp(P::NmpBase) + depth / 3 + ((eval - beta) / tp(P::NmpEvalDiv)).min(tp(P::NmpEvalCap));
+                let eg_nmp = on(P::UseNmpPhase)
+                    && (pos.occ() & !(pos.pieces[PAWN] | pos.pieces[KING])).count_ones() as i32 <= tp(P::NmpEgPieces);
+                let r = (tp(P::NmpBase) + depth / 3 + ((eval - beta) / tp(P::NmpEvalDiv)).min(tp(P::NmpEvalCap))
+                    - eg_nmp as i32)
+                    .max(1);
                 let mut child = *pos;
                 child.make_null();
                 self.tt.prefetch(child.hash);

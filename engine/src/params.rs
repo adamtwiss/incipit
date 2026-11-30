@@ -50,6 +50,8 @@ params! {
     RazorBase = "RazorBase", 324, 100, 800, 35;
     RazorMul = "RazorMul", 88, 20, 200, 9;
     NmpEvalDiv = "NmpEvalDiv", 132, 60, 400, 15;
+    // Total non-pawn pieces at or below which NMP reduces one ply less.
+    NmpEgPieces = "NmpEgPieces", 6, 0, 12, 1;
     ProbcutMargin = "ProbcutMargin", 284, 100, 350, 13;
     FutBase = "FutBase", 56, 30, 250, 11;
     FutMul = "FutMul", 55, 10, 200, 8;
@@ -327,6 +329,8 @@ params! {
     // Negative extension (-1) for a non-singular TT move at an expected cut
     // node even when tt_score < beta.
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
+    // Reduce NMP by one ply less in endgames (<= NmpEgPieces non-pawns on board).
+    UseNmpPhase = "UseNmpPhase", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
