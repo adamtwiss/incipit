@@ -255,8 +255,8 @@ impl TT {
                 found = true;
                 break;
             }
-            // A was-PV entry (bit 55) counts TtPvKeep plies deeper than it
-            // is, so it survives replacement longer.
+            // A was-PV entry (bit 55) counts TtPvKeep plies deeper and an exact
+            // entry counts TtExactKeep plies deeper, so they survive longer.
             // Slots without a search result go first: this key's own
             // eval-only entry (else it stays behind as a duplicate), then an
             // empty slot, then another key's eval-only entry (pv bit set).
@@ -271,6 +271,7 @@ impl TT {
             } else {
                 ((d >> 48) as u8 & 127) as i32 - 8 * age(bd)
                     + if on(P::UseTtPvKeep) && (d >> 55) & 1 != 0 { tp(P::TtPvKeep) } else { 0 }
+                    + if on(P::UseTtExactKeep) && bd & 3 == BOUND_EXACT { tp(P::TtExactKeep) } else { 0 }
             };
             if q < worst {
                 worst = q;
@@ -456,5 +457,24 @@ mod tests {
         // Mate-range evals (stored by in-check nodes) are not returned.
         tt.store(key ^ 1, 0, 0, -32000, 2, BOUND_UPPER, false);
         assert_eq!(tt.probe_eval(key ^ 1), None);
+    }
+
+    /// Exact entries survive bucket replacement ahead of slightly deeper
+    /// non-exact entries with the same PV flag and generation.
+    #[test]
+    fn exact_keep_replacement() {
+        let tt = TT::with_buckets(1);
+        let exact_key = mix(10);
+        let victim_key = mix(11);
+        tt.store(exact_key, 1, 20, 20, 4, BOUND_EXACT, true);
+        tt.store(victim_key, 2, 20, 20, 5, BOUND_LOWER, true);
+        for k in 2..WAYS as u64 {
+            tt.store(mix(10 + k), 3, 20, 20, 10, BOUND_LOWER, true);
+        }
+        // With TtExactKeep = 3, exact_key has effective depth 4 + 3 = 7 > 5,
+        // so victim_key (depth 5) is evicted instead of exact_key (depth 4).
+        tt.store(mix(99), 5, 20, 20, 12, BOUND_LOWER, true);
+        assert!(tt.probe(exact_key).is_some());
+        assert!(tt.probe(victim_key).is_none());
     }
 }

@@ -213,6 +213,9 @@ params! {
     // TT replacement: a was-PV entry counts this many plies deeper when a
     // victim is chosen (one age step is 8).
     TtPvKeep = "TtPvKeep", 5, 0, 8, 1;
+    // TT replacement: an exact-bound entry counts this many plies deeper when
+    // a victim is chosen (stacks with TtPvKeep on PV exact entries).
+    TtExactKeep = "TtExactKeep", 3, 0, 8, 1;
     // Correction history. The eval correction is (CorrPawnWeight * pawn entry +
     // CorrNonPawnWeight * (white + black non-pawn entries) + the continuation
     // terms below) / 128.
@@ -327,6 +330,8 @@ params! {
     // Negative extension (-1) for a non-singular TT move at an expected cut
     // node even when tt_score < beta.
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
+    // TT replacement survival bonus for BOUND_EXACT entries.
+    UseTtExactKeep = "UseTtExactKeep", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
