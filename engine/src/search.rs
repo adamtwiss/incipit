@@ -2020,14 +2020,16 @@ impl Searcher {
                 self.quiet_history(pos, m, [prev1, prev2, prev4, prev6], threats)
             };
             if !root && best_score > -MATE_BOUND && pos.has_non_pawns(us) {
+                let pv_guard = on(P::UsePvPruneGuard) && pv_node;
                 if quiet {
-                    if on(P::UseLmp) && legal >= lmp_limit && !in_check {
+                    if !pv_guard && on(P::UseLmp) && legal >= lmp_limit && !in_check {
                         self.stats.lmp += 1;
                         skip_quiets = true;
                         continue;
                     }
                     let lmr_d = (depth - self.lmr[depth.min(63) as usize][legal.min(63) as usize]).max(0);
-                    if on(P::UseFut)
+                    if !pv_guard
+                        && on(P::UseFut)
                         && !in_check
                         && lmr_d <= tp(P::FutDepth)
                         && static_eval
@@ -2042,7 +2044,8 @@ impl Searcher {
                         skip_quiets = !on(P::UseFutHist) || mscore < (1 << 27);
                         continue;
                     }
-                    if on(P::UseHistPrune)
+                    if !pv_guard
+                        && on(P::UseHistPrune)
                         && !in_check
                         && lmr_d <= tp(P::HistPruneDepth)
                         && hist_score
