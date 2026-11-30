@@ -1680,17 +1680,20 @@ impl Searcher {
                 } else {
                     0
                 };
+            let mut margin = rfp_margin * depth - tp(P::RfpImp) * improving as i32
+                + if on(P::UseUncRfp) {
+                    (eval_corr.abs().min(120) - tp(P::UncRfpMid)) * tp(P::UncRfpMul) / 16
+                } else {
+                    0
+                };
+            if on(P::UseRfpMinMargin) {
+                margin = margin.max(tp(P::RfpMinMargin));
+            }
             if on(P::UseRfp)
                 && depth <= tp(P::RfpDepth)
                 && eval.abs() < MATE_BOUND
                 && beta.abs() < MATE_BOUND
-                && eval - rfp_margin * depth + tp(P::RfpImp) * improving as i32
-                    - if on(P::UseUncRfp) {
-                        (eval_corr.abs().min(120) - tp(P::UncRfpMid)) * tp(P::UncRfpMul) / 16
-                    } else {
-                        0
-                    }
-                    >= beta
+                && eval - margin >= beta
             {
                 self.stats.rfp += 1;
                 return if tp(P::RfpBlendPct) == 50 {
