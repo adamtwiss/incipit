@@ -1,1 +1,1 @@
-https://github.com/adamtwiss/incipit/releases/download/v0.1-nets/net-41E9F0FF.nnue
+https://github.com/adamtwiss/incipit/releases/download/v0.1-nets/net-AB9948E1.nnue
