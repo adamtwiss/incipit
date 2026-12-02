@@ -2229,7 +2229,11 @@ impl Searcher {
                     self.stats.lmr_researches += 1;
                     // Far above the best so far even reduced: confirm a ply deeper.
                     let deeper = on(P::UseLmrDeeper) && score > best_score + tp(P::LmrDeeper);
-                    let d = new_depth + deeper as i32;
+                    // Barely above the best so far after a multi-ply reduction:
+                    // confirm one ply shallower than full depth.
+                    let shallower =
+                        on(P::UseLmrShallower) && r >= 2 && score < best_score + new_depth * tp(P::LmrShallower);
+                    let d = new_depth + deeper as i32 - shallower as i32;
                     score = -self.negamax(&child, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 }
                 if pv_node && score > alpha && score < beta {

@@ -108,6 +108,9 @@ params! {
     // A reduced search that beats the best score so far by more than LmrDeeper is
     // re-searched one ply deeper than the full depth.
     LmrDeeper = "LmrDeeper", 84, 10, 200, 10;
+    // A reduced search (r >= 2) that barely beats the best score so far (below
+    // best_score + new_depth * LmrShallower) is re-searched one ply shallower.
+    LmrShallower = "LmrShallower", 2, 1, 8, 1;
     CevLmrMargin = "CevLmrMargin", 16, -100, 200, 10;
     CevLmrMore = "CevLmrMore", 69, 20, 400, 15;
     // A second ply less where the child eval is at least alpha + CevLess2
@@ -331,6 +334,8 @@ params! {
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
     // Clamp the net RFP margin at or above RfpMinMargin.
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
+    // Shallower LMR re-search (r >= 2) when score < best_score + new_depth * LmrShallower.
+    UseLmrShallower = "UseLmrShallower", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
