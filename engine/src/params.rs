@@ -53,6 +53,8 @@ params! {
     RazorMul = "RazorMul", 88, 20, 200, 9;
     NmpEvalDiv = "NmpEvalDiv", 132, 60, 400, 15;
     ProbcutMargin = "ProbcutMargin", 284, 100, 350, 13;
+    // ProbCut margin taken off at an improving node (cp).
+    ProbcutImp = "ProbcutImp", 50, 0, 120, 6;
     FutBase = "FutBase", 56, 30, 250, 11;
     FutMul = "FutMul", 55, 10, 200, 8;
     // Futility margin by quiet history: a quiet's history sum (the ordering
@@ -331,6 +333,8 @@ params! {
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
     // Clamp the net RFP margin at or above RfpMinMargin.
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
+    // Reduce ProbCut margin by ProbcutImp at improving nodes.
+    UseProbcutImp = "UseProbcutImp", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.

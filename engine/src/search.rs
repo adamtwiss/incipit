@@ -1777,7 +1777,8 @@ impl Searcher {
                 }
             }
             // probcut
-            let pc_beta = beta + tp(P::ProbcutMargin);
+            let pc_beta =
+                beta + tp(P::ProbcutMargin) - if on(P::UseProbcutImp) && improving { tp(P::ProbcutImp) } else { 0 };
             if on(P::UseProbcut)
                 && depth >= tp(P::ProbcutDepth)
                 && beta.abs() < MATE_BOUND
