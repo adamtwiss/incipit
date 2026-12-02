@@ -49,6 +49,8 @@ struct Frame {
     pre_se: i32,
     // 1-based index of the move made at this ply among the node's searched moves.
     midx: i32,
+    // Number of move-loop beta cutoffs at this ply during the parent's move loop.
+    cutoff_cnt: u8,
 }
 
 /// Search statistics, cumulative until reset (bench sums them over its
@@ -1897,6 +1899,9 @@ impl Searcher {
         let mut skip_quiets = false;
         let orig_alpha = alpha;
         let tt_capture = tt_move != 0 && is_noisy(tt_move);
+        if excluded == 0 {
+            self.stack[ply + 1].cutoff_cnt = 0;
+        }
         let lmp_limit = if tp(P::LmpQuadPct) == 100 && tp(P::LmpNonImpPct) == 50 {
             (tp(P::LmpBase) + depth * depth) / (2 - improving as i32)
         } else {
@@ -2186,6 +2191,11 @@ impl Searcher {
                     if on(P::UseTtPv) && tt_pv && !pv_node {
                         r -= 1;
                     }
+                    // Repeated move-loop cutoffs at the child ply indicate the
+                    // opponent keeps refuting our tries here.
+                    if on(P::UseCutoffCntLmr) && self.stack[ply + 1].cutoff_cnt as i32 > tp(P::CutoffCntLmr) {
+                        r += 1;
+                    }
                     // The child's static eval: near or above alpha the move may
                     // well beat it, far below it rarely does.
                     if on(P::UseCevLmr) && r > 0 {
@@ -2265,6 +2275,9 @@ impl Searcher {
                         self.stats.cut_pos_sum += k;
                         self.stats.cut_pos_sq_sum += k * k;
                         self.stats.first_move_cuts += (k == 1) as u64;
+                        if excluded == 0 {
+                            self.stack[ply].cutoff_cnt = self.stack[ply].cutoff_cnt.saturating_add(1);
+                        }
                         break;
                     }
                 }

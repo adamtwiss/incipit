@@ -119,6 +119,9 @@ params! {
     // LMR by the best score so far at an expected all-node: one ply more
     // when it equals alpha, one less when it is more than BsaLess (cp) below.
     BsaLess = "BsaLess", 63, 0, 400, 20;
+    // LMR: reduce one ply more once the child ply has seen strictly more than
+    // this many move-loop beta cutoffs during the current node's move loop.
+    CutoffCntLmr = "CutoffCntLmr", 4, 1, 8, 1;
     // RFP margin by the parent's move index: RfpMargin plus RfpPidx times
     // 2, 1, 0, -1, -2 for index 1, 2-3, 4-7, 8-15, 16+.
     RfpPidx = "RfpPidx", 8, 0, 24, 2;
@@ -331,6 +334,8 @@ params! {
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
     // Clamp the net RFP margin at or above RfpMinMargin.
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
+    // Extra LMR ply when stack[ply + 1].cutoff_cnt > CutoffCntLmr.
+    UseCutoffCntLmr = "UseCutoffCntLmr", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
