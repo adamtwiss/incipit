@@ -632,11 +632,13 @@ impl Searcher {
     }
 
     pub fn init_lmr(&mut self) {
+        let base = tp(P::LmrBaseX100) as f64 / 100.0;
+        let div = tp(P::LmrDivX100) as f64 / 100.0;
+        let frac = on(P::UseFracLmr);
         for d in 1..64 {
             for m in 1..64 {
-                self.lmr[d][m] = (tp(P::LmrBaseX100) as f64 / 100.0
-                    + (d as f64).ln() * (m as f64).ln() / (tp(P::LmrDivX100) as f64 / 100.0))
-                    as i32;
+                let v = base + (d as f64).ln() * (m as f64).ln() / div;
+                self.lmr[d][m] = if frac { (v * 1024.0) as i32 } else { v as i32 };
             }
         }
     }
@@ -2029,7 +2031,8 @@ impl Searcher {
                         skip_quiets = true;
                         continue;
                     }
-                    let lmr_d = (depth - self.lmr[depth.min(63) as usize][legal.min(63) as usize]).max(0);
+                    let base_r = self.lmr[depth.min(63) as usize][legal.min(63) as usize];
+                    let lmr_d = (depth - if on(P::UseFracLmr) { base_r >> 10 } else { base_r }).max(0);
                     if on(P::UseFut)
                         && !in_check
                         && lmr_d <= tp(P::FutDepth)
@@ -2153,52 +2156,54 @@ impl Searcher {
             } else {
                 let mut r = 0;
                 if on(P::UseLmr) && depth >= tp(P::LmrMinDepth) && legal > 1 + root as i32 {
+                    let frac = on(P::UseFracLmr);
+                    let unit = if frac { 1024 } else { 1 };
                     r = self.lmr[depth.min(63) as usize][legal.min(63) as usize];
                     // Good captures are reduced too, one ply less than quiets
                     // and losing captures; capture history then adjusts.
                     if !quiet && mscore >= 0 {
-                        r -= 1;
+                        r -= unit;
                     }
                     if !pv_node {
-                        r += 1;
+                        r += unit;
                     }
                     if cut_node {
-                        r += 1;
+                        r += unit;
                         // Expected to fail high and no TT move to do it: one more.
                         if on(P::UseLmrCutNoTt) && tt_move == 0 {
-                            r += 1;
+                            r += unit;
                         }
                     }
                     if !improving {
-                        r += 1;
+                        r += unit;
                     }
                     if child.checkers != 0 {
-                        r -= 1;
+                        r -= unit;
                     }
                     // Killers (good captures have their own term above).
                     if quiet && mscore >= (1 << 27) {
-                        r -= 1;
+                        r -= unit;
                     }
                     if tt_capture {
-                        r += 1;
+                        r += unit;
                     }
                     // A node that was on the PV before deserves a closer look.
                     if on(P::UseTtPv) && tt_pv && !pv_node {
-                        r -= 1;
+                        r -= unit;
                     }
                     // The child's static eval: near or above alpha the move may
                     // well beat it, far below it rarely does.
-                    if on(P::UseCevLmr) && r > 0 {
+                    if on(P::UseCevLmr) && r >= unit {
                         if let Some(ce) = self.child_eval(pos, &child, m, ply, prev1) {
                             if ce >= alpha - tp(P::CevLmrMargin) {
-                                r -= 1;
+                                r -= unit;
                                 // Well above alpha: likely to beat it, so close
                                 // to full depth.
                                 if on(P::UseCevLess2) && ce >= alpha + tp(P::CevLess2) {
-                                    r -= 1;
+                                    r -= unit;
                                 }
                             } else if ce < alpha - tp(P::CevLmrMore) {
-                                r += 1;
+                                r += unit;
                             }
                         }
                     }
@@ -2206,18 +2211,21 @@ impl Searcher {
                     // alpha: reduced searches miss least where an earlier move
                     // came back exactly at alpha, and most where the best is
                     // still far below it.
-                    if on(P::UseBsaLmr) && r > 0 && !pv_node && !cut_node && excluded == 0 {
+                    if on(P::UseBsaLmr) && r >= unit && !pv_node && !cut_node && excluded == 0 {
                         if best_score >= alpha {
-                            r += 1;
+                            r += unit;
                         } else if best_score < alpha - tp(P::BsaLess) {
-                            r -= 1;
+                            r -= unit;
                         }
                     }
                     if quiet {
-                        r -= hist_score / tp(P::LmrHistDiv);
+                        r -= (hist_score * unit) / tp(P::LmrHistDiv);
                     } else {
                         let ch = self.capt[pc][mto(m)][pos.captured_type(m)] as i32;
-                        r -= ch / tp(P::CapLmrDiv);
+                        r -= (ch * unit) / tp(P::CapLmrDiv);
+                    }
+                    if frac {
+                        r >>= 10;
                     }
                     r = r.clamp(0, (new_depth - 1).max(0));
                 }

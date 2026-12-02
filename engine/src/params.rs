@@ -331,6 +331,9 @@ params! {
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
     // Clamp the net RFP margin at or above RfpMinMargin.
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
+    // Fractional fixed-point LMR (1/1024ths of a ply) to avoid double truncation
+    // of the base table and history adjustment.
+    UseFracLmr = "UseFracLmr", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
