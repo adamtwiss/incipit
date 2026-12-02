@@ -151,7 +151,7 @@ params! {
     // (0: any eval at or above beta).
     NmpEvalCap = "NmpEvalCap", 4, 0, 6, 1;
     NmpEvalMin = "NmpEvalMin", 11, 0, 100, 5;
-    SeMul = "SeMul", 41, 8, 64, 2;
+    SeMul = "SeMul", 48, 8, 96, 4;
     CapLmrDiv = "CapLmrDiv", 5335, 1000, 16000, 700;
     TmSoftDiv = "TmSoftDiv", 28, 12, 40, 1;
     TmIncPct = "TmIncPct", 79, 40, 100, 3;
