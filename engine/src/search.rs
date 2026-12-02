@@ -1652,6 +1652,10 @@ impl Searcher {
             } else {
                 false
             };
+        let opp_imp = !in_check
+            && ply >= 1
+            && self.stack[ply - 1].static_eval != -INF
+            && static_eval + self.stack[ply - 1].static_eval < -tp(P::LmrOppImp);
         self.killers[ply + 1] = [0, 0];
 
         // No static pruning at the root of a null-move verification search:
@@ -2171,6 +2175,9 @@ impl Searcher {
                     }
                     if !improving {
                         r += 1;
+                        if on(P::UseLmrOppImp) && opp_imp {
+                            r += 1;
+                        }
                     }
                     if child.checkers != 0 {
                         r -= 1;

@@ -119,6 +119,9 @@ params! {
     // LMR by the best score so far at an expected all-node: one ply more
     // when it equals alpha, one less when it is more than BsaLess (cp) below.
     BsaLess = "BsaLess", 63, 0, 400, 20;
+    // Extra LMR ply when !improving and the opponent's last move improved
+    // their static eval by more than this (cp): static_eval + prev_eval < -LmrOppImp.
+    LmrOppImp = "LmrOppImp", 20, 0, 100, 5;
     // RFP margin by the parent's move index: RfpMargin plus RfpPidx times
     // 2, 1, 0, -1, -2 for index 1, 2-3, 4-7, 8-15, 16+.
     RfpPidx = "RfpPidx", 8, 0, 24, 2;
@@ -331,6 +334,8 @@ params! {
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
     // Clamp the net RFP margin at or above RfpMinMargin.
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
+    // Extra LMR ply when !improving and opponent's move improved their static eval.
+    UseLmrOppImp = "UseLmrOppImp", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
