@@ -431,6 +431,11 @@ fn cont_w(c: i32, w: i32) -> i32 {
 }
 
 #[inline(always)]
+fn hist_bonus(depth: i32) -> i32 {
+    (tp(P::HistQuad) * depth * depth + tp(P::HistMul) * depth - tp(P::HistOff)).clamp(0, tp(P::HistMax))
+}
+
+#[inline(always)]
 fn upd(h: &mut i16, bonus: i32) {
     let v = *h as i32;
     *h = (v + bonus - v * bonus.abs() / 16384) as i16;
@@ -1548,7 +1553,7 @@ impl Searcher {
             {
                 if tt_score >= beta && tt_move != 0 && !is_noisy(tt_move) {
                     // reward quiet tt move causing cutoff
-                    let bonus = (tp(P::HistMul) * depth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
+                    let bonus = hist_bonus(depth);
                     let threats = pos.attacks_by(pos.stm ^ 1);
                     upd(
                         &mut self.hist[pos.stm][th(threats, mfrom(tt_move), mto(tt_move))][mfrom(tt_move)]
@@ -2296,7 +2301,7 @@ impl Searcher {
             let bdepth = depth + (best_score > beta + tp(P::HistBonusMargin)) as i32;
             // Never negative, whatever the tuned values: a cutoff must not
             // lower its move's history (nor raise the failed ones').
-            let bonus = (tp(P::HistMul) * bdepth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
+            let bonus = hist_bonus(bdepth);
             let m = best_move;
             if !is_noisy(m) {
                 if self.killers[ply][0] != m {
@@ -2322,7 +2327,7 @@ impl Searcher {
             // Fail low: the opponent's last move, if quiet, held against every reply.
             let pm = self.stack[ply - 1].mv;
             if pm != 0 && !is_noisy(pm) {
-                let bonus = (tp(P::HistMul) * depth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
+                let bonus = hist_bonus(depth);
                 let bonus = bonus * tp(P::PriorBonusPct) / 100;
                 let prev3 = if ply >= 3 { self.stack[ply - 3].cont_idx } else { 0 };
                 let prev5 = if ply >= 5 { self.stack[ply - 5].cont_idx } else { 0 };
