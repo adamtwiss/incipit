@@ -1686,6 +1686,7 @@ impl Searcher {
                 };
             let mut margin = rfp_margin * depth - tp(P::RfpImp) * improving as i32
                 + if on(P::UseRfpOppImp) && opp_improving { tp(P::RfpOppImp) } else { 0 }
+                + if on(P::UseRfpAllNode) && !cut_node { tp(P::RfpAllMargin) } else { 0 }
                 + if on(P::UseUncRfp) {
                     (eval_corr.abs().min(120) - tp(P::UncRfpMid)) * tp(P::UncRfpMul) / 16
                 } else {

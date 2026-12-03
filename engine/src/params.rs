@@ -48,6 +48,8 @@ params! {
     // Extra RFP margin (cp) when the opponent's last move improved their
     // static eval (static_eval + stack[ply - 1].static_eval < 0).
     RfpOppImp = "RfpOppImp", 20, 0, 100, 5;
+    // Extra RFP margin (cp) at expected all-nodes (!cut_node).
+    RfpAllMargin = "RfpAllMargin", 35, 0, 100, 5;
     // An RFP cut returns this percentage of the way from beta to the eval
     // (50: the midpoint).
     RfpBlendPct = "RfpBlendPct", 42, 0, 100, 5;
@@ -338,6 +340,8 @@ params! {
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Extra RFP margin at expected all-nodes (!cut_node).
+    UseRfpAllNode = "UseRfpAllNode", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
