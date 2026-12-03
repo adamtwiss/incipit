@@ -74,7 +74,7 @@ params! {
     AspDelta = "AspDelta", 12, 3, 40, 2;
     HistMul = "HistMul", 800, 100, 1200, 40;
     HistOff = "HistOff", 15, 0, 500, 25;
-    HistMax = "HistMax", 2842, 1000, 4000, 150;
+    HistMax = "HistMax", 3800, 1000, 6000, 250;
     // Ordering bonus for a quiet move giving direct check, on the history
     // scale (HistMax is one saturated table): a check comes ahead of quiets
     // with ordinary history and behind ones every table rates highly.
