@@ -1720,7 +1720,10 @@ impl Searcher {
             if on(P::UseNmp)
                 && depth >= tp(P::NmpDepth)
                 && eval >= beta + tp(P::NmpEvalMin)
-                && static_eval >= beta - tp(P::NmpDepthMul) * depth + tp(P::NmpMarginBase)
+                && static_eval
+                    >= beta - tp(P::NmpDepthMul) * depth
+                        + tp(P::NmpMarginBase)
+                        + if on(P::UseNmpOppImp) && opp_improving { tp(P::NmpOppImp) } else { 0 }
                 && ply >= 1
                 && self.stack[ply - 1].mv != 0
                 && ply != self.no_nmp_ply

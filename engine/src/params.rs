@@ -140,6 +140,9 @@ params! {
     // Null move needs static_eval >= beta - NmpDepthMul * depth + NmpMarginBase.
     NmpDepthMul = "NmpDepthMul", 22, 0, 60, 3;
     NmpMarginBase = "NmpMarginBase", 147, 0, 400, 20;
+    // Extra NMP static_eval margin (cp) when the opponent's last move improved
+    // their static eval (static_eval + stack[ply - 1].static_eval < 0).
+    NmpOppImp = "NmpOppImp", 50, 0, 160, 8;
     // Largest |TT score| still used for a cutoff at halfmove >= 90.
     HmGuard = "HmGuard", 36, 0, 300, 15;
     NmpBase = "NmpBase", 5, 2, 7, 1;
@@ -338,6 +341,8 @@ params! {
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Extra NMP static_eval margin when the opponent's last move improved their static eval.
+    UseNmpOppImp = "UseNmpOppImp", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
