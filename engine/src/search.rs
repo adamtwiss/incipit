@@ -1134,13 +1134,15 @@ impl Searcher {
             let mut fh_score = 0;
             self.pt.root_fail_low = false;
             let mut fail_lows = 0;
+            // Fail-highs in a row in this iteration.
+            let mut fh_run = 0;
             let mut s;
             self.seldepth = 0;
             loop {
                 // Lazy SMP diversity: odd helpers search one ply deeper than
                 // the iteration, so threads spread over two depths and the
                 // deeper ones fill the TT ahead of the main thread.
-                let ds = d + (self.thread_id & 1) as i32;
+                let ds = (d + (self.thread_id & 1) as i32 - fh_run).max(1);
                 s = self.negamax(root, a, b, ds, 0, false);
                 if self.stopped {
                     break;
@@ -1149,10 +1151,14 @@ impl Searcher {
                     self.stats.asp_fail_low += 1;
                     self.pt.root_fail_low = true;
                     fail_lows += 1;
+                    fh_run = 0;
                     b = (a + b) / 2;
                     a = (s - delta).max(-INF);
                 } else if s >= b {
                     self.stats.asp_fail_high += 1;
+                    if on(P::UseAspFhShallow) {
+                        fh_run = (fh_run + 1).min(tp(P::AspFhMax));
+                    }
                     b = (s + delta).min(INF);
                     if self.root_best != 0 {
                         best = self.root_best;

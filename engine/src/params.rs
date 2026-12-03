@@ -338,6 +338,12 @@ params! {
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // After an aspiration fail-high the root is searched one ply shallower
+    // per fail-high in a row (at most AspFhMax plies), back at full depth
+    // after a fail-low: the fail-high already names the move, and the
+    // repeat only has to place its score.
+    AspFhMax = "AspFhMax", 3, 0, 6, 1;
+    UseAspFhShallow = "UseAspFhShallow", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
