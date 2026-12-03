@@ -338,6 +338,8 @@ params! {
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Extra history bonus depth at a beta cutoff when opponent's last move improved their static eval.
+    UseHistOppImp = "UseHistOppImp", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
