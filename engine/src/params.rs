@@ -338,6 +338,17 @@ params! {
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Aspiration half-width grows with the size of the score (|score| /
+    // AspScoreDiv, |score| capped at 800) and with the last iteration's score
+    // move (AspMovePct percent of it). Start values from a count of root
+    // searches: the median move of the score between iterations is about
+    // |score| / 16 and about half the move before it.
+    AspScoreDiv = "AspScoreDiv", 16, 4, 64, 2;
+    AspMovePct = "AspMovePct", 50, 0, 200, 10;
+    UseAspScore = "UseAspScore", 1, 0, 1, 0;
+    UseAspMove = "UseAspMove", 1, 0, 1, 0;
+    // A failed aspiration window widens by this percentage of itself.
+    AspGrowPct = "AspGrowPct", 50, 20, 200, 10;
 }
 
 /// A feature switch (a step-0 parameter) is on.

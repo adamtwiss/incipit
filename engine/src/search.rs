@@ -1113,8 +1113,10 @@ impl Searcher {
             }
         }
         let mut best = fallback;
-        let mut score = 0;
+        let mut score: i32 = 0;
         let mut prev_best = 0;
+        // The score of the iteration before the last one.
+        let mut score_before: i32 = 0;
         let mut stability = 0;
         // first move of the last PV printed, so bestmove always matches the reported PV
         let mut reported: Move = 0;
@@ -1129,6 +1131,14 @@ impl Searcher {
             let nodes_at_start = self.nodes;
             self.root_depth = d;
             let mut delta = tp(P::AspDelta);
+            // Wider where the score is large or has just moved: both predict
+            // how far it moves next.
+            if on(P::UseAspScore) {
+                delta += score.abs().min(800) / tp(P::AspScoreDiv);
+            }
+            if on(P::UseAspMove) && d >= 5 {
+                delta += (score - score_before).abs().min(800) * tp(P::AspMovePct) / 100;
+            }
             let (mut a, mut b) = if d >= 4 && on(P::UseAsp) { (score - delta, score + delta) } else { (-INF, INF) };
             let mut fh_move: Move = 0;
             let mut fh_score = 0;
@@ -1162,7 +1172,7 @@ impl Searcher {
                 } else {
                     break;
                 }
-                delta += delta / 2;
+                delta += delta * tp(P::AspGrowPct) / 100;
                 if delta > 1000 {
                     a = -INF;
                     b = INF;
@@ -1215,6 +1225,7 @@ impl Searcher {
                 self.pt.last_pv2 = (self.pv[0][0], self.pv[0][1]);
             }
             let prev_score = if d > 1 { score } else { s };
+            score_before = score;
             score = s;
             best = self.pv[0][0];
             if best == 0 {
