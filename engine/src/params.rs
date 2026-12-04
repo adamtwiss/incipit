@@ -338,6 +338,10 @@ params! {
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // At a PV node, a later move that beat alpha in its null-window search
+    // gets its full-window search one ply shallower, from depth PvFhDepth.
+    PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
+    UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
