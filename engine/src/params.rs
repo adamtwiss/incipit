@@ -338,6 +338,8 @@ params! {
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Evasions are not reduced a ply more for "not improving".
+    UseLmrInCheck = "UseLmrInCheck", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.

@@ -2174,7 +2174,9 @@ impl Searcher {
                             r += 1;
                         }
                     }
-                    if !improving {
+                    // In check there is no static eval, so "not improving"
+                    // says nothing about the node.
+                    if !improving && !(in_check && on(P::UseLmrInCheck)) {
                         r += 1;
                     }
                     if child.checkers != 0 {
