@@ -1128,8 +1128,11 @@ impl Searcher {
         for d in 1..=max_depth {
             let nodes_at_start = self.nodes;
             self.root_depth = d;
+            // The window's two sides have their own widths: a fail-high is
+            // repeated shallower, so it costs less than a fail-low.
             let mut delta = tp(P::AspDelta);
-            let (mut a, mut b) = if d >= 4 && on(P::UseAsp) { (score - delta, score + delta) } else { (-INF, INF) };
+            let mut delta_hi = tp(P::AspDeltaHi);
+            let (mut a, mut b) = if d >= 4 && on(P::UseAsp) { (score - delta, score + delta_hi) } else { (-INF, INF) };
             let mut fh_move: Move = 0;
             let mut fh_score = 0;
             self.pt.root_fail_low = false;
@@ -1159,7 +1162,7 @@ impl Searcher {
                     if on(P::UseAspFhShallow) {
                         fh_run = (fh_run + 1).min(tp(P::AspFhMax));
                     }
-                    b = (s + delta).min(INF);
+                    b = (s + delta_hi).min(INF);
                     if self.root_best != 0 {
                         best = self.root_best;
                         fh_move = best;
@@ -1168,8 +1171,9 @@ impl Searcher {
                 } else {
                     break;
                 }
-                delta += delta / 2;
-                if delta > 1000 {
+                delta += delta * tp(P::AspGrowPct) / 100;
+                delta_hi += delta_hi * tp(P::AspGrowPct) / 100;
+                if delta.max(delta_hi) > 1000 {
                     a = -INF;
                     b = INF;
                 }

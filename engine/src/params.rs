@@ -344,6 +344,10 @@ params! {
     // repeat only has to place its score.
     AspFhMax = "AspFhMax", 3, 0, 6, 1;
     UseAspFhShallow = "UseAspFhShallow", 1, 0, 1, 0;
+    // The upper side's first half-width (AspDelta is the lower side's), and
+    // how much both grow after each failed try, in percent.
+    AspDeltaHi = "AspDeltaHi", 12, 3, 40, 2;
+    AspGrowPct = "AspGrowPct", 50, 20, 200, 10;
 }
 
 /// A feature switch (a step-0 parameter) is on.
