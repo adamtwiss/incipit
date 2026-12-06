@@ -86,7 +86,6 @@ pub struct Stats {
     pub se_single: u64,
     pub se_double: u64,
     pub se_negative: u64,
-    pub multicut: u64,
     pub beta_cuts: u64,
     pub cut_pos_sum: u64,
     pub cut_pos_sq_sum: u64,
@@ -198,10 +197,7 @@ impl Stats {
         );
         line(
             "Singular:",
-            format!(
-                "{} tries: +1 {}, +2 {}, -1 {}, multi-cut {}",
-                self.se_tries, self.se_single, self.se_double, self.se_negative, self.multicut
-            ),
+            format!("{} tries: +1 {}, +2 {}, -1 {}", self.se_tries, self.se_single, self.se_double, self.se_negative),
         );
         o
     }
@@ -2129,9 +2125,6 @@ impl Searcher {
                     } else {
                         self.stats.se_single += 1;
                     }
-                } else if on(P::UseMulticut) && sbeta >= beta {
-                    self.stats.multicut += 1;
-                    return sbeta;
                 } else if on(P::UseSeNegExt) && tt_score >= beta {
                     // Not singular and expected to fail high: at a cut node,
                     // where the fail-high is expected anyway, two plies less.
