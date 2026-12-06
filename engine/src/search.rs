@@ -1601,7 +1601,6 @@ impl Searcher {
         let prev1 = if ply >= 1 { self.stack[ply - 1].cont_idx } else { 0 };
         let prev2 = if ply >= 2 { self.stack[ply - 2].cont_idx } else { 0 };
         let prev4 = if ply >= 4 { self.stack[ply - 4].cont_idx } else { 0 };
-        let prev6 = if ply >= 6 { self.stack[ply - 6].cont_idx } else { 0 };
         let static_eval;
         let mut eval;
         let mut raw_eval = -INF;
@@ -1896,7 +1895,7 @@ impl Searcher {
         } else {
             stage = STAGE_NOISY;
             pos.gen(&mut list, GEN_NOISY | GEN_UNDERPROMO);
-            self.score_moves(pos, list.as_slice(), &mut scores, 0, killers, prev1, prev2, prev4, prev6, threats);
+            self.score_moves(pos, list.as_slice(), &mut scores, 0, killers, prev1, prev2, prev4, threats);
         }
         let mut best_score = -INF;
         let mut best_move = 0;
@@ -1936,7 +1935,6 @@ impl Searcher {
                         prev1,
                         prev2,
                         prev4,
-                        prev6,
                         threats,
                     );
                 } else if !skip_quiets {
@@ -1950,7 +1948,6 @@ impl Searcher {
                         prev1,
                         prev2,
                         prev4,
-                        prev6,
                         threats,
                     );
                 }
@@ -1992,7 +1989,6 @@ impl Searcher {
                             prev1,
                             prev2,
                             prev4,
-                            prev6,
                             threats,
                         );
                     }
@@ -2031,7 +2027,7 @@ impl Searcher {
             } else if mscore < (1 << 27) {
                 mscore - self.gain_order(pos, m)
             } else {
-                self.quiet_history(pos, m, [prev1, prev2, prev4, prev6], threats)
+                self.quiet_history(pos, m, [prev1, prev2, prev4], threats)
             };
             if !root && best_score > -MATE_BOUND && pos.has_non_pawns(us) {
                 if quiet {
@@ -2319,9 +2315,9 @@ impl Searcher {
                     self.killers[ply][1] = self.killers[ply][0];
                     self.killers[ply][0] = m;
                 }
-                self.update_quiet(pos, m, bonus, prev1, prev2, prev4, prev6, threats);
+                self.update_quiet(pos, m, bonus, prev1, prev2, prev4, threats);
                 for k in 0..nq {
-                    self.update_quiet(pos, quiets[k], -bonus, prev1, prev2, prev4, prev6, threats);
+                    self.update_quiet(pos, quiets[k], -bonus, prev1, prev2, prev4, threats);
                 }
             } else {
                 let pc = pos.board[mfrom(m)] as usize;
@@ -2402,7 +2398,6 @@ impl Searcher {
         prev1: usize,
         prev2: usize,
         prev4: usize,
-        prev6: usize,
         threats: u64,
     ) {
         let pc = pos.board[mfrom(m)] as usize;
@@ -2416,9 +2411,6 @@ impl Searcher {
         }
         if prev4 != 0 {
             upd_shared(&self.sh.cont[prev4][ci], bonus);
-        }
-        if on(P::UseCont6) && prev6 != 0 {
-            upd_shared(&self.sh.cont[prev6][ci], bonus);
         }
     }
 
@@ -2439,7 +2431,6 @@ impl Searcher {
         prev1: usize,
         prev2: usize,
         prev4: usize,
-        prev6: usize,
         threats: u64,
     ) -> usize {
         let old = list.len();
@@ -2452,7 +2443,7 @@ impl Searcher {
             }
         }
         let n = list.len();
-        self.score_moves(pos, &list.as_slice()[old..n], scores, tt_move, killers, prev1, prev2, prev4, prev6, threats);
+        self.score_moves(pos, &list.as_slice()[old..n], scores, tt_move, killers, prev1, prev2, prev4, threats);
         n
     }
 
@@ -2481,18 +2472,13 @@ impl Searcher {
     }
 
     #[inline(always)]
-    fn quiet_history(&self, pos: &Position, m: Move, prev: [usize; 4], threats: u64) -> i32 {
+    fn quiet_history(&self, pos: &Position, m: Move, prev: [usize; 3], threats: u64) -> i32 {
         let pc = pos.board[mfrom(m)] as usize;
         let ci = pc * 64 + mto(m);
         self.hist[pos.stm][th(threats, mfrom(m), mto(m))][mfrom(m)][mto(m)] as i32
             + cont_w(self.sh.cont[prev[0]][ci].load(Ordering::Relaxed) as i32, tp(P::ContW1))
             + cont_w(self.sh.cont[prev[1]][ci].load(Ordering::Relaxed) as i32, tp(P::ContW2))
             + cont_w(self.sh.cont[prev[2]][ci].load(Ordering::Relaxed) as i32, tp(P::ContW4))
-            + if on(P::UseCont6) {
-                cont_w(self.sh.cont[prev[3]][ci].load(Ordering::Relaxed) as i32, tp(P::ContW6))
-            } else {
-                0
-            }
     }
 
     #[inline]
@@ -2507,7 +2493,6 @@ impl Searcher {
         prev1: usize,
         prev2: usize,
         prev4: usize,
-        prev6: usize,
         threats: u64,
     ) {
         // Squares from which each piece type of ours gives direct check to
@@ -2549,7 +2534,7 @@ impl Searcher {
             } else if m == killers[1] {
                 (1 << 27) + 1
             } else {
-                self.quiet_history(pos, m, [prev1, prev2, prev4, prev6], threats)
+                self.quiet_history(pos, m, [prev1, prev2, prev4], threats)
                     + if check_sq[pc_type(pos.board[mfrom(m)])] >> mto(m) & 1 != 0 { tp(P::CheckBonus) } else { 0 }
                     + self.gain_order(pos, m)
             };

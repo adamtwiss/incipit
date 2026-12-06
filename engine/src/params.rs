@@ -94,12 +94,11 @@ params! {
     // one ply deeper.
     HistBonusMargin = "HistBonusMargin", 48, 0, 300, 15;
     // Quiet ordering: the continuation histories (previous move, ours two plies
-    // back, and four and six plies back) weigh in at ContW/8 against the main
-    // history's 8/8 (8, 8, 4, 4: the old 1, 1, 1/2, 1/2).
+    // back, and four plies back) weigh in at ContW/8 against the main
+    // history's 8/8 (8, 8, 4: the old 1, 1, 1/2).
     ContW1 = "ContW1", 8, 0, 16, 1;
     ContW2 = "ContW2", 7, 0, 16, 1;
     ContW4 = "ContW4", 3, 0, 16, 1;
-    ContW6 = "ContW6", 3, 0, 16, 1;
     // Capture ordering: capture history / CapOrdDiv joins the victim value x 16.
     CapOrdDiv = "CapOrdDiv", 12, 4, 64, 3;
     // In-check qsearch tries quiet evasions only while fewer than this many
@@ -305,9 +304,6 @@ params! {
     UseCheckOrder = "UseCheckOrder", 1, 0, 1, 0;
     UseGainHist = "UseGainHist", 1, 0, 1, 0;
     UseGainHistPrune = "UseGainHistPrune", 1, 0, 1, 0;
-    // Continuation history keyed by our move three plies back (prev6), at
-    // half weight in move scoring like the ply-4 table.
-    UseCont6 = "UseCont6", 1, 0, 1, 0;
     // Correction history: incremental updates toward zero residual (1) or the
     // old average toward the residual (0).
     UseCorrIncr = "UseCorrIncr", 1, 0, 1, 0;
