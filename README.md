@@ -35,7 +35,7 @@ The x86-64 builds need AVX2 and BMI2 (Intel Haswell or AMD Zen 1 and later). Fas
 
 ## Features
 
-* **Evaluation:** an NNUE network trained only on Incipit's own self-play games (about 33 billion positions so far, published as the [incipit-data](https://huggingface.co/datasets/adamtwiss/incipit-data) dataset). Its inputs are piece-square features in 16 king buckets (mirrored), plus pawn-pair and threat features (which pieces attack which); then a 1024-wide feature transformer with pairwise activation, hidden layers of 16 and 16, and 6 output buckets by material.
+* **Evaluation:** an NNUE network trained only on Incipit's own self-play games (about 67 billion positions so far, published as the [incipit-data](https://huggingface.co/datasets/adamtwiss/incipit-data) dataset). Its inputs are piece-square features in 16 king buckets (mirrored), plus pawn-pair and threat features (which pieces attack which); then a 1024-wide feature transformer with pairwise activation, hidden layers of 16 and 32 (the first passed on through both a squared and a plain clipped activation), and 6 output buckets by material.
 * **Search:** alpha-beta (principal variation search) with the usual selectivity (null-move pruning, late-move reductions, singular extensions and more), a transposition table, and Lazy SMP for multiple threads.
 * **Endgame tablebases:** Syzygy, via Fathom.
 * **Chess960** (and double Fischer random).
