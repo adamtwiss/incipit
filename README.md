@@ -8,7 +8,7 @@ Like Coda, Incipit is developed with AI and agent-driven coding throughout. The 
 * **No other engine's data:** No networks, tuned parameters or training data from other engines. NNUE training data comes entirely from Incipit's own self-play, over multiple generations (bootstrapped from a minimal material and mobility eval).
 * **General knowledge is fine:** Well-established techniques (null-move pruning, reverse futility pruning, NNUE and so on) are used as described in the public literature, such as the Chess Programming Wiki and academic papers.
 
-These rules are all codified and enforced in `CLAUDE.md`.  These restrictions govern what the agents can consult whilst working, they can't undo any knowledge that is in the embedded in the language models themsleves during their training. Language models have advanced a great deal since Coda started, and Incipit is a test of how far this approach can go. The aim is to make Incipit the cleanest AI-developed engine as possible.
+These rules are all codified and enforced in `CLAUDE.md`. These restrictions govern what the agents can consult whilst working, they can't undo any knowledge that was embedded in the language models themsleves during their training. Language models have advanced a great deal since Coda started, and Incipit is a test of how far this approach can go. The aim is to make Incipit as cleaner AI-developed engine as possible.
 
 **The name:** The Coda name was an acronym (Chess Opitmized Developed Agentically), but in music, a *coda* is also the closing passage of a piece, and an *incipit* is its opening. The name Incipit reflects that it starts afresh, from nothing.
 
