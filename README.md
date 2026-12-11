@@ -14,7 +14,7 @@ Language models doing the work were almost certainly trained on much of that sam
 
 **The name:** The Coda name was an acronym, but in music, a *coda* is also the closing passage of a piece, and an *incipit* is its opening. The name reflects that Incipit starts afresh, from nothing.
 
-**Status:** Incipit is an experiment that is still developing quickly. Version 0.6.0 is its second public release, for testers and rating lists (0.5.0 was the first). Expect regular releases as its search improves and its networks grow with more self-play data.
+**Status:** Incipit is an experiment that is still developing quickly. Version 0.7.0 is its third public release, for testers and rating lists (after 0.5.0 and 0.6.0). Expect regular releases as its search improves and its networks grow with more self-play data.
 
 **License:** Incipit is open-source and licensed under GPLv3 (or later).
 
@@ -37,7 +37,7 @@ The x86-64 builds need AVX2 and BMI2 (Intel Haswell or AMD Zen 1 and later). Fas
 
 ## Features
 
-* **Evaluation:** an NNUE network trained only on Incipit's own self-play games (about 33 billion positions so far, published as the [incipit-data](https://huggingface.co/datasets/adamtwiss/incipit-data) dataset). Its inputs are piece-square features in 16 king buckets (mirrored), plus pawn-pair and threat features (which pieces attack which); then a 1024-wide feature transformer with pairwise activation, hidden layers of 16 and 16, and 6 output buckets by material.
+* **Evaluation:** an NNUE network trained only on Incipit's own self-play games (about 67 billion positions so far, published as the [incipit-data](https://huggingface.co/datasets/adamtwiss/incipit-data) dataset). Its inputs are piece-square features in 16 king buckets (mirrored), plus pawn-pair and threat features (which pieces attack which); then a 1024-wide feature transformer with pairwise activation, hidden layers of 16 and 32 (the first passed on through both a squared and a plain clipped activation), and 6 output buckets by material.
 * **Search:** alpha-beta (principal variation search) with the usual selectivity (null-move pruning, late-move reductions, singular extensions and more), a transposition table, and Lazy SMP for multiple threads.
 * **Endgame tablebases:** Syzygy, via Fathom.
 * **Chess960** (and double Fischer random).
