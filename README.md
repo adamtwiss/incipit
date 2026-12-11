@@ -1,8 +1,8 @@
 # Incipit
 
-**Incipit** is an experimental chess engine by Adam Twiss, author of [Coda](https://github.com/adamtwiss/coda). Coda (and its predecessor GoChess) was one of the first chess engines developed entirely using AI coding agents, and now plays at a high level (#5 on the CCRL 40/15 single-CPU list, as of September 2026).
+**Incipit** is an experimental chess engine by Adam Twiss, author of [Coda](https://github.com/adamtwiss/coda). Coda, and its predecessor GoChess, were some of the first chess engines developed entirely using AI coding agents. Coda is one of the srongest chess engines - #5 on the CCRL 40/15 single-CPU list, as of September 2026.
 
-Like Coda, Incipit is developed with AI and agent-driven coding throughout. The difference is where its knowledge comes from. Parts of Coda's development leaned heavily on studying other engines and trying similar techniques in it. Incipit takes no knowledge directly from other engines:
+Like Coda, Incipit is developed with AI and agent-driven coding throughout. The difference is where its knowledge comes from. Parts of Coda's development leaned heavily on studying other engines and trying similar techniques in it. Incipit takes no knowledge directly from other engines, and was developed with three key principles:
 
 * **No other engine's code:** Agents working on Incipit may not read any other engine's source code, commit history or documentation.
 * **No other engine's data:** No networks, tuned parameters or training data from other engines. NNUE training data comes entirely from Incipit's own self-play, over multiple generations (bootstrapped from a minimal material and mobility eval).
@@ -10,11 +10,11 @@ Like Coda, Incipit is developed with AI and agent-driven coding throughout. The 
 
 These rules are all codified and enforced in `CLAUDE.md`.
 
-Language models doing the work were almost certainly trained on much of that same literature, and potentially on public engine source code too. These rules can't undo what a model learned during its training; they govern what the agents are given and allowed to consult while working. Language models have advanced a great deal since Coda started, and Incipit is a test of how far this approach can go.
+These rules govern what the agents can consult whilst working, they can't undo any knowledge that is in the embedded in the language models themsleves during their training. Language models have advanced a great deal since Coda started, and Incipit is a test of how far this approach can go. The aim is to make Incipit the cleanest AI-developed engine as possible.
 
-**The name:** The Coda name was an acronym, but in music, a *coda* is also the closing passage of a piece, and an *incipit* is its opening. The name reflects that Incipit starts afresh, from nothing.
+**The name:** The Coda name was an acronym (Chess Opitmized Developed Agentically), but in music, a *coda* is also the closing passage of a piece, and an *incipit* is its opening. The name Incipit reflects that it starts afresh, from nothing.
 
-**Status:** Incipit is an experiment that is still developing quickly. Version 0.6.0 is its second public release, for testers and rating lists (0.5.0 was the first). Expect regular releases as its search improves and its networks grow with more self-play data.
+**Status:** Incipit is an experiment that is still developing quickly, expect regular releases as its search improves and its networks grow with more self-play data.
 
 **License:** Incipit is open-source and licensed under GPLv3 (or later).
 
