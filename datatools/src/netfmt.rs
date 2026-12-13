@@ -20,6 +20,9 @@ pub const TAG_OUTPUT_BUCKETS: u16 = 0x0004;
 pub const TAG_LAYER: u16 = 0x0005;
 pub const TAG_QUANT: u16 = 0x0006;
 pub const TAG_LAYER_QUANT: u16 = 0x0007;
+/// Queen buckets: a second set of king-bucketed piece rows, used while any queen is on the board.
+/// Required, so an engine that doesn't know it refuses the net instead of misreading it.
+pub const TAG_QUEEN_BUCKETS: u16 = 0x0008;
 pub const TAG_DESCRIPTION: u16 = 0x8001;
 
 pub const INPUT_PSQ768: u16 = 1;
@@ -49,6 +52,9 @@ pub const OUTPUT_MATERIAL: u8 = 1;
 pub struct Arch {
     pub hidden: usize,
     pub king_buckets: [u8; 64],
+    /// 1, or 2 for queen buckets: piece-row bucket = q * king buckets + king bucket, q = 1 while any
+    /// queen is on the board.
+    pub queen_buckets: usize,
     pub mirror: bool,
     pub activation: u8,
     pub output_buckets: usize,
@@ -92,6 +98,11 @@ pub struct Arch {
 impl Arch {
     pub fn num_king_buckets(&self) -> usize {
         *self.king_buckets.iter().max().unwrap() as usize + 1
+    }
+
+    /// Sets of 768 piece-square rows: king buckets times queen buckets.
+    pub fn piece_buckets(&self) -> usize {
+        self.num_king_buckets() * self.queen_buckets
     }
 
     /// Pawn-pair FT rows (0 without pawn pairs).
@@ -201,7 +212,7 @@ pub fn write_hidden(
     }
     // Pawn-pair rows within i8, as the engine clamps them at load: then its
     // FT copy equals the file and it can use the file's block in place.
-    let start = arch.num_king_buckets() * 768 * h;
+    let start = arch.piece_buckets() * 768 * h;
     let ftw: Vec<i16> = ftw.iter().enumerate().map(|(i, &w)| if i >= start { w.clamp(-127, 127) } else { w }).collect();
     let ftw = &ftw[..];
     let mut weights: Vec<u8> = w1.iter().map(|&v| v as u8).collect();
@@ -237,7 +248,7 @@ fn assemble(
 ) -> Vec<u8> {
     let (h, nkb, nb) = (arch.hidden, arch.num_king_buckets(), arch.output_buckets);
     let pp = arch.pair_features();
-    assert_eq!(ftw.len(), (nkb * 768 + pp) * h);
+    assert_eq!(ftw.len(), (arch.piece_buckets() * 768 + pp) * h);
     assert_eq!(ftb.len(), h);
 
     let mut fields = Vec::new();
@@ -260,6 +271,9 @@ fn assemble(
     let mut p = vec![nkb as u8, arch.mirror as u8, 0, 0];
     p.extend_from_slice(&arch.king_buckets);
     field(&mut fields, TAG_KING_BUCKETS, &p);
+    if arch.queen_buckets > 1 {
+        field(&mut fields, TAG_QUEEN_BUCKETS, &[arch.queen_buckets as u8, 0, 0, 0]);
+    }
 
     let mut p = (h as u32).to_le_bytes().to_vec();
     p.extend_from_slice(&[arch.activation, TYPE_I16, TYPE_I16, 0]);
@@ -310,8 +324,8 @@ pub fn convert(arch: &Arch, source: &str, data: &[u8]) -> Result<Vec<u8>, String
     if arch.l1 > 0 {
         return convert_hidden(arch, source, data);
     }
-    if arch.pawn_pairs || arch.threats.is_some() {
-        return Err("--pawn-pairs and --threats need a hidden layer (--l1)".into());
+    if arch.pawn_pairs || arch.threats.is_some() || arch.queen_buckets > 1 {
+        return Err("--pawn-pairs, --threats and --queen-buckets need a hidden layer (--l1)".into());
     }
     let (h, nkb, nb) = (arch.hidden, arch.num_king_buckets(), arch.output_buckets);
     let n_ftw = nkb * 768 * h;
@@ -368,8 +382,8 @@ fn convert_hidden(arch: &Arch, source: &str, data: &[u8]) -> Result<Vec<u8>, Str
     }
     let (h, nkb, nb, l1) = (arch.hidden, arch.num_king_buckets(), arch.output_buckets, arch.l1);
     let nb1 = if arch.l1_shared { 1 } else { nb };
-    // Bullet's l0w holds every king bucket's rows, then the pawn-pair rows.
-    let n_ftw = (nkb * 768 + arch.pair_features()) * h;
+    // Bullet's l0w holds every king (and queen) bucket's rows, then the pawn-pair rows.
+    let n_ftw = (arch.piece_buckets() * 768 + arch.pair_features()) * h;
     let l2 = arch.l2;
     let last = if l2 > 0 { l2 } else { l1 };
     let pw = arch.activation == ACT_PAIRWISE;
@@ -576,6 +590,7 @@ mod tests {
         Arch {
             hidden: 128,
             king_buckets,
+            queen_buckets: 1,
             mirror: true,
             activation: ACT_PAIRWISE,
             output_buckets: 2,

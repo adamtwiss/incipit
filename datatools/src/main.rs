@@ -114,6 +114,8 @@ usage:
       --hidden N           hidden size (required)
       --king-buckets LIST  32 (mirrored half) or 64 comma-separated bucket numbers;
                            default: one bucket
+      --queen-buckets N    1 (default) or 2: a second set of king-bucketed piece rows
+                           while any queen is on the board (trainer qb=2)
       --mirror             features mirrored when the king is on files e-h
       --output-buckets N   material-count output buckets (default 8)
       --activation A       screlu (default), crelu or pairwise (with --l1: pairwise FT)
@@ -1477,6 +1479,7 @@ fn cmd_net(source: &str, input: &str, out_dir: &str, opts: &[String]) -> Result<
     let mut arch = netfmt::Arch {
         hidden: 0,
         king_buckets: [0; 64],
+        queen_buckets: 1,
         mirror: false,
         activation: netfmt::ACT_SCRELU,
         output_buckets: 8,
@@ -1574,6 +1577,13 @@ fn cmd_net(source: &str, input: &str, out_dir: &str, opts: &[String]) -> Result<
                     "pairwise" => netfmt::ACT_PAIRWISE,
                     _ => return Err(format!("unknown activation {}", val)),
                 }
+            }
+            "--queen-buckets" => {
+                arch.queen_buckets = match val.as_str() {
+                    "1" => 1,
+                    "2" => 2,
+                    _ => return Err(format!("--queen-buckets takes 1 or 2, got {}", val)),
+                };
             }
             "--king-buckets" => {
                 let v: Vec<u8> = val
