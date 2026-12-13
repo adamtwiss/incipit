@@ -18,6 +18,7 @@ pub const MAX_PLY: usize = 128;
 pub const TB_WIN: i32 = MATE - 2 * MAX_PLY as i32;
 const CORR_SIZE: usize = 16384;
 pub const CORR_GRAIN: i32 = 256;
+const MAX_GAIN: i32 = 600;
 
 /// The history's threat index of a move: bit 0 when the opponent attacks
 /// the square it leaves, bit 1 when it attacks the square it goes to
@@ -1901,6 +1902,9 @@ impl Searcher {
         let mut capts: [Move; 32] = [0; 32];
         let mut nc = 0;
         let mut skip_quiets = false;
+        // A quiet that can clear futility makes another scan pointless
+        // until we reach its ordering score or search a child.
+        let mut rescan_at = i32::MAX;
         let orig_alpha = alpha;
         let tt_capture = tt_move != 0 && is_noisy(tt_move);
         let lmp_limit = if tp(P::LmpQuadPct) == 100 && tp(P::LmpNonImpPct) == 50 {
@@ -2043,9 +2047,42 @@ impl Searcher {
                             <= alpha
                     {
                         self.stats.futility += 1;
-                        // A boosted move can precede quiets with higher
-                        // history. Its failure cannot prune those moves too.
-                        skip_quiets = !on(P::UseFutHist) || mscore < (1 << 27);
+                        // Killer priority and gain can both put lower-history
+                        // moves first. Even a zero-gain move can precede a
+                        // stronger quiet with negative gain.
+                        skip_quiets = !on(P::UseFutHist)
+                            || (mscore < (1 << 27) && (!on(P::UseGainHist) || tp(P::GainOrdMul) == 0));
+                        if !skip_quiets && mscore < (1 << 27) && mscore <= rescan_at {
+                            // No child is searched between consecutive futile moves.
+                            // Their margin and gain entries therefore stay fixed.
+                            let margin = static_eval + tp(P::FutBase) + tp(P::FutMul) * lmr_d;
+                            let div = tp(P::FutHistDiv);
+                            // Later ordering scores are at most mscore. Removing
+                            // the most negative possible gain bounds their history.
+                            let upper = mscore + MAX_GAIN * tp(P::GainOrdMul);
+                            let bounded = margin + upper / div <= alpha;
+                            let mut noisy = false;
+                            skip_quiets = true;
+                            for j in i..n {
+                                let q = list[j];
+                                if is_noisy(q) {
+                                    // Skipping pick's swaps can change tie order.
+                                    if noisy && scores.as_slice()[i..j].contains(&scores[j]) {
+                                        skip_quiets = false;
+                                        rescan_at = i32::MIN;
+                                        break;
+                                    }
+                                    noisy = true;
+                                } else if !bounded && margin + (scores[j] - self.gain_order(pos, q)) / div > alpha {
+                                    skip_quiets = false;
+                                    rescan_at = scores[j];
+                                    break;
+                                }
+                            }
+                            if skip_quiets && !noisy {
+                                break;
+                            }
+                        }
                         continue;
                     }
                     if on(P::UseHistPrune)
@@ -2094,6 +2131,7 @@ impl Searcher {
             }
             self.tt.prefetch(child.hash);
             legal += 1;
+            rescan_at = i32::MAX;
 
             // extensions
             let mut ext = 0;
@@ -2447,7 +2485,7 @@ impl Searcher {
     fn gain_learn(&mut self, ply: usize, eval: i32) {
         if let Some((pc, to, pe)) = self.gain_par[ply].take() {
             if eval.abs() < MATE_BOUND && pe.abs() < MATE_BOUND {
-                let g = (-eval - pe).clamp(-600, 600);
+                let g = (-eval - pe).clamp(-MAX_GAIN, MAX_GAIN);
                 let a = &mut self.gain[pc as usize][to as usize];
                 *a += (g - *a) / 16;
             }
@@ -2778,12 +2816,35 @@ mod tests {
         let mate = pos.parse_move("d1d8").unwrap();
         let threats = pos.attacks_by(BLACK);
         s.hist[WHITE][th(threats, mfrom(mate), mto(mate))][mfrom(mate)][mto(mate)] = 16000;
+        assert_futility_mate(&mut s, pos, mate);
+    }
+
+    #[test]
+    fn gain_order_does_not_hide_mate_after_futile_quiet() {
+        crate::attacks::init();
+        crate::nnue::init();
+        let pos = Position::from_fen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1").unwrap();
+        let g3 = pos.parse_move("g2g3").unwrap();
+        let mate = pos.parse_move("d1d8").unwrap();
+        // Either gain puts g3 ahead of Rd8# despite its check bonus.
+        // Only Rd8# clears the futility margin once gain is removed.
+        for (g3_gain, mate_gain) in [(400, 0), (0, -400)] {
+            let mut s = Searcher::new(1, Arc::new(AtomicBool::new(false)));
+            s.killers[1] = [pos.parse_move("h2h3").unwrap(), 0];
+            s.gain[make_pc(PAWN, WHITE) as usize][mto(g3)] = g3_gain;
+            s.gain[make_pc(ROOK, WHITE) as usize][mto(mate)] = mate_gain;
+            assert_futility_mate(&mut s, pos, mate);
+        }
+    }
+
+    fn assert_futility_mate(s: &mut Searcher, pos: Position, mate: Move) {
         s.acc[1].refresh(&pos);
         s.lazy[1] = LazyAcc { pos, m: 0, state: ACC_DONE };
         let raw = s.evaluate(&pos, 1);
         let alpha = s.corrected(&pos, raw, 0, 0) + tp(P::FutBase) + tp(P::FutMul);
         let score = s.negamax(&pos, alpha, INF, 1, 1, false);
-        assert_eq!(score, MATE - 2, "a futile killer must not discard Rd8#");
+        assert!(s.stats.futility > 0, "expected a futile move before Rd8#");
+        assert_eq!(score, MATE - 2, "a futile move must not discard Rd8#");
         assert_eq!(s.pv[1][0], mate);
     }
 
