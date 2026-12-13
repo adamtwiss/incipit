@@ -2043,9 +2043,11 @@ impl Searcher {
                             <= alpha
                     {
                         self.stats.futility += 1;
-                        // A boosted move can precede quiets with higher
-                        // history. Its failure cannot prune those moves too.
-                        skip_quiets = !on(P::UseFutHist) || mscore < (1 << 27);
+                        // Killer priority and gain can both put lower-history
+                        // moves first. Even a zero-gain move can precede a
+                        // stronger quiet with negative gain.
+                        skip_quiets = !on(P::UseFutHist)
+                            || (mscore < (1 << 27) && (!on(P::UseGainHist) || tp(P::GainOrdMul) == 0));
                         continue;
                     }
                     if on(P::UseHistPrune)
@@ -2778,12 +2780,35 @@ mod tests {
         let mate = pos.parse_move("d1d8").unwrap();
         let threats = pos.attacks_by(BLACK);
         s.hist[WHITE][th(threats, mfrom(mate), mto(mate))][mfrom(mate)][mto(mate)] = 16000;
+        assert_futility_mate(&mut s, pos, mate);
+    }
+
+    #[test]
+    fn gain_order_does_not_hide_mate_after_futile_quiet() {
+        crate::attacks::init();
+        crate::nnue::init();
+        let pos = Position::from_fen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1").unwrap();
+        let g3 = pos.parse_move("g2g3").unwrap();
+        let mate = pos.parse_move("d1d8").unwrap();
+        // Either gain puts g3 ahead of Rd8# despite its check bonus.
+        // Only Rd8# clears the futility margin once gain is removed.
+        for (g3_gain, mate_gain) in [(400, 0), (0, -400)] {
+            let mut s = Searcher::new(1, Arc::new(AtomicBool::new(false)));
+            s.killers[1] = [pos.parse_move("h2h3").unwrap(), 0];
+            s.gain[make_pc(PAWN, WHITE) as usize][mto(g3)] = g3_gain;
+            s.gain[make_pc(ROOK, WHITE) as usize][mto(mate)] = mate_gain;
+            assert_futility_mate(&mut s, pos, mate);
+        }
+    }
+
+    fn assert_futility_mate(s: &mut Searcher, pos: Position, mate: Move) {
         s.acc[1].refresh(&pos);
         s.lazy[1] = LazyAcc { pos, m: 0, state: ACC_DONE };
         let raw = s.evaluate(&pos, 1);
         let alpha = s.corrected(&pos, raw, 0, 0) + tp(P::FutBase) + tp(P::FutMul);
         let score = s.negamax(&pos, alpha, INF, 1, 1, false);
-        assert_eq!(score, MATE - 2, "a futile killer must not discard Rd8#");
+        assert!(s.stats.futility > 0, "expected a futile move before Rd8#");
+        assert_eq!(score, MATE - 2, "a futile move must not discard Rd8#");
         assert_eq!(s.pv[1][0], mate);
     }
 
