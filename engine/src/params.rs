@@ -48,6 +48,8 @@ params! {
     // Extra RFP margin (cp) when the opponent's last move improved their
     // static eval (static_eval + stack[ply - 1].static_eval < 0).
     RfpOppImp = "RfpOppImp", 20, 0, 100, 5;
+    // Extra RFP margin (cp) when the TT move is a capture or promotion.
+    RfpTtCap = "RfpTtCap", 24, 0, 100, 5;
     // An RFP cut returns this percentage of the way from beta to the eval
     // (50: the midpoint).
     RfpBlendPct = "RfpBlendPct", 42, 0, 100, 5;
@@ -333,6 +335,8 @@ params! {
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Extra RFP margin when the TT move is a capture or promotion.
+    UseRfpTtCap = "UseRfpTtCap", 1, 0, 1, 0;
     // After an aspiration fail-high the root is searched one ply shallower
     // per fail-high in a row (at most AspFhMax plies), back at full depth
     // after a fail-low: the fail-high already names the move, and the
