@@ -2235,7 +2235,11 @@ impl Searcher {
                 if pv_node && score > alpha && score < beta {
                     // The null window already showed the move beats alpha at
                     // full depth; the full window only has to place its score.
-                    let red = if on(P::UsePvFhShallow) && depth >= tp(P::PvFhDepth) { 1 } else { 0 };
+                    let red = if on(P::UsePvFhShallow) && depth >= tp(P::PvFhDepth) {
+                        1 + (on(P::UsePvFhDepth2) && depth >= tp(P::PvFhDepth2)) as i32
+                    } else {
+                        0
+                    };
                     score = -self.negamax(&child, -beta, -alpha, new_depth - red, ply + 1, false);
                 }
             }
