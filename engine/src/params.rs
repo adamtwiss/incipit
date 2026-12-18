@@ -341,7 +341,7 @@ params! {
     UseAspFhShallow = "UseAspFhShallow", 1, 0, 1, 0;
     // At a PV node, a later move that beat alpha in its null-window search
     // gets its full-window search one ply shallower, from depth PvFhDepth.
-    PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
+    PvFhDepth = "PvFhDepth", 4, 2, 20, 1;
     UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
 }
 
