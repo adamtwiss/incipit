@@ -327,6 +327,9 @@ params! {
     // Negative extension (-1) for a non-singular TT move at an expected cut
     // node even when tt_score < beta.
     UseSeCutNeg1 = "UseSeCutNeg1", 1, 0, 1, 0;
+    // Extra negative extension (-1) when a non-singular verification also had
+    // sbeta >= beta (another move already beat beta at half depth).
+    UseSeSbetaNeg = "UseSeSbetaNeg", 1, 0, 1, 0;
     // Clamp the net RFP margin at or above RfpMinMargin.
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
     // Extra history bonus depth at a beta cutoff whose eval was <= alpha.
