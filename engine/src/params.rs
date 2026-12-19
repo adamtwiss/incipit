@@ -343,6 +343,9 @@ params! {
     // gets its full-window search one ply shallower, from depth PvFhDepth.
     PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
     UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
+    // Singular exclusion searches probe and store the TT under the
+    // position's key combined with the excluded move.
+    UseSeTt = "UseSeTt", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.

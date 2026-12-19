@@ -1513,9 +1513,14 @@ impl Searcher {
             }
         }
         let excluded = self.stack[ply].excluded;
-        let tte = if excluded == 0 {
+        // A singular exclusion search is a search of the position without
+        // one move: its result is kept under the position's key combined
+        // with that move, so a repeated test finds it (and its best move).
+        let key =
+            if excluded != 0 { pos.hash ^ (excluded as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) } else { pos.hash };
+        let tte = if excluded == 0 || on(P::UseSeTt) {
             self.stats.tt_probes += 1;
-            self.tt.probe(pos.hash)
+            self.tt.probe(key)
         } else {
             None
         };
@@ -2347,7 +2352,7 @@ impl Searcher {
             }
         }
 
-        if excluded == 0 {
+        if excluded == 0 || on(P::UseSeTt) {
             let bound = if best_score >= beta {
                 BOUND_LOWER
             } else if alpha > orig_alpha {
@@ -2360,6 +2365,11 @@ impl Searcher {
                 ss += ply as i32;
             } else if ss <= -MATE_BOUND {
                 ss -= ply as i32;
+            }
+            if excluded != 0 {
+                // No eval: the entry is never read as the position's own.
+                self.tt.store(key, best_move, ss, -INF, depth, bound, false);
+                return best_score;
             }
             // A root searched over only some moves (searchmoves, MultiPV lines
             // after the first) proves a lower bound at most: its exact or
