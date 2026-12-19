@@ -270,6 +270,9 @@ params! {
     UseLmrDeeper = "UseLmrDeeper", 1, 0, 1, 0;
     UseTtPv = "UseTtPv", 1, 0, 1, 0;
     UseTtPvKeep = "UseTtPvKeep", 1, 0, 1, 0;
+    // When a same-key deeper entry without a move survives replacement, patch
+    // in the shallower store's move while keeping the deeper score/bound/depth.
+    UseTtMvSalvage = "UseTtMvSalvage", 1, 0, 1, 0;
     UseQsSee = "UseQsSee", 1, 0, 1, 0;
     // SEE leaves pieces pinned to their king out of the exchange while
     // the pinner stands.

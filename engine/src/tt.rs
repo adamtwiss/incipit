@@ -282,6 +282,12 @@ impl TT {
         if found
             && !(bound == BOUND_EXACT || depth + 3 >= ((old >> 48) as u8 & 127) as i32 || age((old >> 56) as u8) != 0)
         {
+            if on(P::UseTtMvSalvage) && (old as u16 as Move) == 0 && mv != 0 {
+                // Keep the deeper score/bound/depth/eval/pv, but record the new move.
+                let patched = (old & !0xFFFF) | mv as u64;
+                b.check[slot].store(key as u32 ^ fold(patched), Relaxed);
+                b.data[slot].store(patched, Relaxed);
+            }
             return;
         }
         let mv = if mv == 0 && found { old as u16 as Move } else { mv };
@@ -456,5 +462,24 @@ mod tests {
         // Mate-range evals (stored by in-check nodes) are not returned.
         tt.store(key ^ 1, 0, 0, -32000, 2, BOUND_UPPER, false);
         assert_eq!(tt.probe_eval(key ^ 1), None);
+    }
+
+    #[test]
+    fn salvage_move_preserves_deep_entry() {
+        let tt = TT::with_buckets(1);
+        let key = 0xCAFE_BABE_1234_5678u64;
+        tt.store(key, 0, -45, 12, 10, BOUND_UPPER, true);
+        // Shallower cutoff rejected by depth gate, but its move is salvaged.
+        tt.store(key, 0x0123, 80, 30, 3, BOUND_LOWER, false);
+        let e = tt.probe(key).expect("entry present");
+        assert_eq!(e.mv, 0x0123);
+        assert_eq!(e.score, -45);
+        assert_eq!(e.eval, 12);
+        assert_eq!(e.depth, 10);
+        assert_eq!(e.bound, BOUND_UPPER);
+        assert!(e.pv);
+        // Once a move is present, another shallow store must not overwrite it.
+        tt.store(key, 0x0456, 90, 35, 3, BOUND_LOWER, false);
+        assert_eq!(tt.probe(key).unwrap().mv, 0x0123);
     }
 }
