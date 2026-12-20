@@ -343,6 +343,9 @@ params! {
     // gets its full-window search one ply shallower, from depth PvFhDepth.
     PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
     UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
+    // At a PV node, when a reduced search beats alpha, skip the intermediate
+    // full-depth null-window re-search and go directly to the full-window search.
+    UsePvLmrDirect = "UsePvLmrDirect", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.

@@ -2225,14 +2225,15 @@ impl Searcher {
                     self.stats.lmr_searches += 1;
                 }
                 score = -self.negamax(&child, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
-                if score > alpha && r > 0 {
+                let direct_pv = on(P::UsePvLmrDirect) && pv_node && score > alpha && r > 0;
+                if score > alpha && r > 0 && !direct_pv {
                     self.stats.lmr_researches += 1;
                     // Far above the best so far even reduced: confirm a ply deeper.
                     let deeper = on(P::UseLmrDeeper) && score > best_score + tp(P::LmrDeeper);
                     let d = new_depth + deeper as i32;
                     score = -self.negamax(&child, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 }
-                if pv_node && score > alpha && score < beta {
+                if pv_node && score > alpha && (direct_pv || score < beta) {
                     // The null window already showed the move beats alpha at
                     // full depth; the full window only has to place its score.
                     let red = if on(P::UsePvFhShallow) && depth >= tp(P::PvFhDepth) { 1 } else { 0 };
