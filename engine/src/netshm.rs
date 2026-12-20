@@ -9,6 +9,10 @@
 //! live holder and lists itself in turn. The memfd is freed by the kernel when its last holder
 //! exits, so nothing outlives the engines but the tiny registry file.
 //!
+//! Without a pool, the shmem copy is mapped at a 2 MB-aligned address and
+//! collapsed into transparent hugepages where the kernel allows it
+//! (MADV_COLLAPSE, Linux 6.1+); otherwise it stays in 4 KB pages.
+//!
 //! INCIPIT_NETSHM=0 disables this, =4k skips hugepages (for measurement).
 
 #[cfg(target_os = "linux")]
@@ -21,11 +25,18 @@ mod imp {
         fn memfd_create(name: *const u8, flags: u32) -> i32;
         fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
         fn munmap(addr: *mut u8, len: usize) -> i32;
+        fn madvise(addr: *mut u8, len: usize, advice: i32) -> i32;
     }
     const MFD_HUGETLB: u32 = 4;
     const PROT_READ: i32 = 1;
     const PROT_WRITE: i32 = 2;
     const MAP_SHARED: i32 = 1;
+    const MAP_PRIVATE: i32 = 2;
+    const MAP_FIXED: i32 = 0x10;
+    const MAP_ANONYMOUS: i32 = 0x20;
+    const PROT_NONE: i32 = 0;
+    const MADV_HUGEPAGE: i32 = 14;
+    const MADV_COLLAPSE: i32 = 25;
     const MAP_FAILED: *mut u8 = !0usize as *mut u8;
     const HUGE: usize = 2 << 20;
 
@@ -45,17 +56,50 @@ mod imp {
         h ^ (h >> 29)
     }
 
+    /// Maps `len` bytes (a multiple of 2 MB) of `fd` at a 2 MB-aligned address,
+    /// so the copy can be held in whole 2 MB pages.
     fn map(fd: i32, len: usize, write: bool) -> Option<*mut u8> {
         let prot = if write { PROT_READ | PROT_WRITE } else { PROT_READ };
-        // SAFETY: a fresh mapping of `len` bytes of an open fd at a kernel-chosen
-        // address; MAP_FAILED is checked below. It is unmapped only when `share`
-        // fails, before any pointer into it is handed out.
-        let p = unsafe { mmap(std::ptr::null_mut(), len, prot, MAP_SHARED, fd, 0) };
-        (p != MAP_FAILED).then_some(p)
+        // SAFETY: reserves `len + HUGE` bytes of fresh address space (no access);
+        // MAP_FAILED is checked.
+        let r = unsafe { mmap(std::ptr::null_mut(), len + HUGE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) };
+        if r == MAP_FAILED {
+            return None;
+        }
+        let a = (r as usize).div_ceil(HUGE) * HUGE;
+        // SAFETY: [a, a + len) lies inside the reservation [r, r + len + HUGE),
+        // so MAP_FIXED replaces only our own reservation; the unused head and
+        // tail of it are released after, and on failure the whole of it.
+        unsafe {
+            let p = mmap(a as *mut u8, len, prot, MAP_SHARED | MAP_FIXED, fd, 0);
+            if p == MAP_FAILED {
+                munmap(r, len + HUGE);
+                return None;
+            }
+            if a > r as usize {
+                munmap(r, a - r as usize);
+            }
+            let tail = r as usize + len + HUGE - (a + len);
+            if tail > 0 {
+                munmap((a + len) as *mut u8, tail);
+            }
+            Some(p)
+        }
+    }
+
+    /// Asks for the filled copy at `p` (`len` bytes, 2 MB-aligned) to be held
+    /// in transparent hugepages. Best effort: hugetlb copies are already, and
+    /// kernels without shmem THP or MADV_COLLAPSE refuse, leaving 4 KB pages.
+    fn collapse(p: *mut u8, len: usize) {
+        // SAFETY: advice only, on a mapping of ours; it doesn't change contents.
+        unsafe {
+            madvise(p, len, MADV_HUGEPAGE);
+            madvise(p, len, MADV_COLLAPSE);
+        }
     }
 
     /// Opens a live holder's copy named `name` of `len` bytes, if any.
-    fn attach(holders: &str, name: &str, len: usize) -> Option<(File, *const u8)> {
+    fn attach(holders: &str, name: &str, len: usize, thp: bool) -> Option<(File, *const u8)> {
         for l in holders.lines() {
             let path = match l.split_once(' ') {
                 Some((pid, fd)) => format!("/proc/{}/fd/{}", pid, fd),
@@ -71,6 +115,10 @@ mod imp {
                 continue;
             }
             if let Some(p) = map(f.as_raw_fd(), len, false) {
+                // Already collapsed by its creator: this maps the 2 MB pages.
+                if thp {
+                    collapse(p, len);
+                }
                 return Some((f, p as *const u8));
             }
         }
@@ -99,7 +147,7 @@ mod imp {
         reg.lock().ok()?;
         let mut holders = String::new();
         reg.read_to_string(&mut holders).ok()?;
-        let (f, base) = match attach(&holders, &name, len) {
+        let (f, base) = match attach(&holders, &name, len, mode != "4k") {
             Some(x) => x,
             None => {
                 let cname = format!("{}\0", name);
@@ -116,13 +164,18 @@ mod imp {
                     let p = map(f.as_raw_fd(), len, true)?;
                     Some((f, p))
                 };
-                let (f, p) = (if mode == "4k" { None } else { make(MFD_HUGETLB) }).or_else(|| make(0))?;
+                let huge = if mode == "4k" { None } else { make(MFD_HUGETLB) };
+                let pooled = huge.is_some();
+                let (f, p) = huge.or_else(|| make(0))?;
                 for (part, &o) in parts.iter().zip(&offs) {
                     // SAFETY: `p` maps `len` writable bytes and each part starts at
                     // its offset `o` with `o + part.len() <= len` (offsets round
                     // each part up to 2 MB; `len` covers the last); the source is
                     // a separate buffer, and the registry lock is held.
                     unsafe { std::ptr::copy_nonoverlapping(part.as_ptr(), p.add(o), part.len()) };
+                }
+                if !pooled && mode != "4k" {
+                    collapse(p, len);
                 }
                 (f, p as *const u8)
             }
