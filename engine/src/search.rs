@@ -1148,7 +1148,11 @@ impl Searcher {
                     self.pt.root_fail_low = true;
                     fail_lows += 1;
                     fh_run = 0;
-                    b = (a + b) / 2;
+                    // The census had one failed iteration in five ending
+                    // back inside its first window: beta stays where it was.
+                    if !on(P::UseAspKeepBeta) {
+                        b = (a + b) / 2;
+                    }
                     a = (s - delta).max(-INF);
                 } else if s >= b {
                     self.stats.asp_fail_high += 1;

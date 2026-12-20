@@ -339,6 +339,7 @@ params! {
     // repeat only has to place its score.
     AspFhMax = "AspFhMax", 3, 0, 6, 1;
     UseAspFhShallow = "UseAspFhShallow", 1, 0, 1, 0;
+    UseAspKeepBeta = "UseAspKeepBeta", 1, 0, 1, 0;
     // At a PV node, a later move that beat alpha in its null-window search
     // gets its full-window search one ply shallower, from depth PvFhDepth.
     PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
