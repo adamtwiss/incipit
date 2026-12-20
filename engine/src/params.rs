@@ -107,6 +107,9 @@ params! {
     // LMR applies from this depth (at depth 2 the reduction is clamped to 0).
     LmrMinDepth = "LmrMinDepth", 3, 3, 6, 1;
     SeDouble = "SeDouble", 14, 5, 50, 2;
+    // Extra double-extension margin (cp) for captures/promotions: routine
+    // recaptures clear SeDouble more easily than forcing quiet moves.
+    SeDoubleCap = "SeDoubleCap", 80, 0, 200, 10;
     // A reduced search that beats the best score so far by more than LmrDeeper is
     // re-searched one ply deeper than the full depth.
     LmrDeeper = "LmrDeeper", 84, 10, 200, 10;
@@ -263,6 +266,7 @@ params! {
     UseSeeNoisy = "UseSeeNoisy", 1, 0, 1, 0;
     UseSe = "UseSe", 1, 0, 1, 0;
     UseSeDoubleExt = "UseSeDoubleExt", 1, 0, 1, 0;
+    UseSeDoubleCap = "UseSeDoubleCap", 1, 0, 1, 0;
     UseSeNegExt = "UseSeNegExt", 1, 0, 1, 0;
     UseSeNeg2 = "UseSeNeg2", 1, 0, 1, 0;
     UseLmr = "UseLmr", 1, 0, 1, 0;

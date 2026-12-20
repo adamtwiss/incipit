@@ -2119,7 +2119,8 @@ impl Searcher {
                 }
                 if v < sbeta {
                     ext = 1;
-                    if on(P::UseSeDoubleExt) && !pv_node && v < sbeta - tp(P::SeDouble) {
+                    let dm = tp(P::SeDouble) + if on(P::UseSeDoubleCap) && !quiet { tp(P::SeDoubleCap) } else { 0 };
+                    if on(P::UseSeDoubleExt) && !pv_node && v < sbeta - dm {
                         ext = 2;
                         self.stats.se_double += 1;
                     } else {
