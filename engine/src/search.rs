@@ -2228,7 +2228,8 @@ impl Searcher {
                 if score > alpha && r > 0 {
                     self.stats.lmr_researches += 1;
                     // Far above the best so far even reduced: confirm a ply deeper.
-                    let deeper = on(P::UseLmrDeeper) && score > best_score + tp(P::LmrDeeper);
+                    let base = if on(P::UseLmrDeeperGuard) { best_score.max(alpha) } else { best_score };
+                    let deeper = on(P::UseLmrDeeper) && score > base + tp(P::LmrDeeper);
                     let d = new_depth + deeper as i32;
                     score = -self.negamax(&child, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 }
