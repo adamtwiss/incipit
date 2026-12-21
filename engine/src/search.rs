@@ -926,9 +926,13 @@ impl Searcher {
         Self::damp(pos, raw + c / (128 * CORR_GRAIN)).clamp(-MATE_BOUND + 1, MATE_BOUND - 1)
     }
 
-    fn update_corr(&mut self, pos: &Position, depth: i32, diff: i32, prev1: usize, prev2: usize) {
+    fn update_corr(&mut self, pos: &Position, depth: i32, diff: i32, prev1: usize, prev2: usize, exact: bool) {
         let cap = tp(P::CorrUpdateCap);
-        let w = if on(P::UseCorrQuad) { ((depth + 1) * (depth + 1) / 3).clamp(1, cap) } else { (depth + 1).min(cap) };
+        let mut w =
+            if on(P::UseCorrQuad) { ((depth + 1) * (depth + 1) / 3).clamp(1, cap) } else { (depth + 1).min(cap) };
+        if exact && on(P::UseCorrExactBoost) {
+            w = (w * 3 / 2).max(w + 1);
+        }
         let target = diff.clamp(-tp(P::CorrDiffClamp), tp(P::CorrDiffClamp)) * CORR_GRAIN;
         let m = CORR_SIZE - 1;
         let lim = CORR_GRAIN * tp(P::CorrLimit);
@@ -2379,7 +2383,7 @@ impl Searcher {
                 && !(bound == BOUND_LOWER && best_score <= static_eval)
                 && !(bound == BOUND_UPPER && best_score >= static_eval)
             {
-                self.update_corr(pos, depth, best_score - static_eval, prev1, prev2);
+                self.update_corr(pos, depth, best_score - static_eval, prev1, prev2, bound == BOUND_EXACT);
             }
         }
         best_score
