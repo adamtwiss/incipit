@@ -121,6 +121,18 @@ entry per LAYER, in order:
 | 4 | Input shift (u32): for an integer layer fed by the SCReLU feature transformer, its inputs are `clamp(a, 0, QA)² >> shift`, rounded to nearest, as u8 (must fit 0..127) |
 | 4 | Weight scale (i32): integer weights are real weights times this; `0` for float layers |
 
+**`0x0008` QUEEN_BUCKETS** (optional field, but a reader must know it: without
+it there is one queen bucket).
+
+| Size | Field |
+|---|---|
+| 1 | Number of queen buckets: 1 or 2 |
+| 3 | Reserved, 0 |
+
+With 2, there are two sets of piece-square rows, one after the other: the
+first for positions without a queen, the second while either side has one (see
+[Inputs](#inputs)). Hidden-layer nets only.
+
 **`0x8001` DESCRIPTION** (optional). UTF-8 text: the training run, data and
 settings that produced the network.
 
@@ -138,7 +150,7 @@ Codes used above:
 Directly after the header (a multiple of 64 bytes, so the FT block starts on
 a 64-byte offset), with no padding between blocks except before threat rows:
 
-1. Feature transformer weights: `[king bucket][input feature][hidden]`, then,
+1. Feature transformer weights: `[queen bucket][king bucket][input feature][hidden]`, then,
    with pawn pairs, `[pair feature][hidden]`.
 2. Feature transformer biases: `[hidden]`.
 3. For each LAYER: weights `[output bucket][output][input]` (or `[output][input]`
@@ -156,7 +168,9 @@ of colour `c` and type `t` (pawn 0 … king 5) on square `s` gives feature
 where `F` is the number of features per bucket, `s'` is `s` for white and
 `s ^ 56` for black (so each side sees its own pieces from rank 1), `k` is the
 perspective's own king square seen the same way, and `m` is 7 if mirroring is on
-and `k` is on files e–h, otherwise 0. This matches Bullet's `Chess768`,
+and `k` is on files e–h, otherwise 0. With 2 queen buckets, `bucket(k)` is
+`q · (number of king buckets) + bucket(k)`, where `q` is 1 while any queen is on
+the board, else 0. Without them, this matches Bullet's `Chess768`,
 `ChessBuckets` and `ChessBucketsMirrored` inputs.
 
 ## Pawn pairs
