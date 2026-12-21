@@ -26,6 +26,7 @@ mod imp {
         fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
         fn munmap(addr: *mut u8, len: usize) -> i32;
         fn madvise(addr: *mut u8, len: usize, advice: i32) -> i32;
+        fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32;
     }
     const MFD_HUGETLB: u32 = 4;
     const PROT_READ: i32 = 1;
@@ -177,6 +178,10 @@ mod imp {
                 if !pooled && mode != "4k" {
                     collapse(p, len);
                 }
+                // Read-only from here on, as attachers map it: a stray write
+                // must fault, not change the net of every engine on the host.
+                // SAFETY: our own `len`-byte mapping, filled above.
+                unsafe { mprotect(p, len, PROT_READ) };
                 (f, p as *const u8)
             }
         };

@@ -3712,6 +3712,104 @@ mod tests {
         assert!(check_ft_range(&small, &bias, 4).is_err());
     }
 
+    /// Chess960 start position `n` (0..960), the same for both sides.
+    fn start960(n: usize) -> String {
+        let mut b = [' '; 8];
+        let (n2, b1) = (n / 4, n % 4);
+        b[2 * b1 + 1] = 'b';
+        let (n3, b2) = (n2 / 4, n2 % 4);
+        b[2 * b2] = 'b';
+        let (n4, q) = (n3 / 6, n3 % 6);
+        let free = |b: &[char; 8]| (0..8).filter(|&i| b[i] == ' ').collect::<Vec<_>>();
+        let f = free(&b);
+        b[f[q]] = 'q';
+        let f = free(&b);
+        let kn = [(0, 1), (0, 2), (0, 3), (0, 4), (1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)][n4];
+        b[f[kn.0]] = 'n';
+        b[f[kn.1]] = 'n';
+        let f = free(&b);
+        b[f[0]] = 'r';
+        b[f[1]] = 'k';
+        b[f[2]] = 'r';
+        let l: String = b.iter().collect();
+        format!("{}/pppppppp/8/8/8/8/PPPPPPPP/{} w KQkq - 0 1", l, l.to_uppercase())
+    }
+
+    /// The embedded net's chained updates equal a rebuild through long random
+    /// games from Chess960 starts, castling, en passant and promotions
+    /// preferred, with null moves and a sibling move before each played one.
+    #[test]
+    fn embedded_net_incremental_matches_refresh() {
+        crate::attacks::init();
+        init();
+        let n = net();
+        let mut cache = RefreshCache::new();
+        let mut seed = 0xD1B5_4A32_D192_ED03u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut cnt, mut cas, mut ep, mut promo, mut q, mut nulls, mut maxabs) = (0u64, 0, 0, 0, 0, 0, 0i32);
+        for g in (0..960).step_by(8) {
+            let mut pos = Position::from_fen(&start960(g)).unwrap();
+            let mut acc = Acc::new();
+            acc.refresh(&pos);
+            for _ in 0..200 {
+                if pos.checkers == 0 && next() % 10 == 0 {
+                    let mut c = pos;
+                    c.make_null();
+                    let mut f = Acc::new();
+                    f.refresh(&c);
+                    assert!(f.v == acc.v);
+                    nulls += 1;
+                    pos = c;
+                }
+                let mut list = MoveList::new();
+                pos.gen_moves(&mut list, false);
+                let legal: Vec<Move> = (0..list.len())
+                    .map(|i| list[i])
+                    .filter(|&m| {
+                        let mut c = pos;
+                        c.make_move(m)
+                    })
+                    .collect();
+                if legal.is_empty() {
+                    break;
+                }
+                let sp: Vec<Move> =
+                    legal.iter().copied().filter(|&m| is_castle(m) || mflag(m) == F_EP || mflag(m) & 8 != 0).collect();
+                let pick = if !sp.is_empty() && next() % 3 != 0 { &sp } else { &legal };
+                let sib = legal[(next() % legal.len() as u64) as usize];
+                let mv = pick[(next() % pick.len() as u64) as usize];
+                let mut keep = None;
+                for m in [sib, mv] {
+                    let mut c = pos;
+                    c.make_move(m);
+                    let mut inc = Acc::new();
+                    inc.update_from(&acc, &pos, &c, m, &mut cache);
+                    let mut f = Acc::new();
+                    f.refresh(&c);
+                    assert!(inc.v == f.v, "{} {}", pos.to_fen(), pos.move_uci(m));
+                    cnt += 1;
+                    cas += is_castle(m) as u64;
+                    ep += (mflag(m) == F_EP) as u64;
+                    promo += (mflag(m) & 8 != 0) as u64;
+                    q += (qon(n, &pos) != qon(n, &c)) as u64;
+                    maxabs = maxabs.max(f.v.iter().map(|&x| (x as i32).abs()).max().unwrap());
+                    keep = Some((c, inc));
+                }
+                let (c, a) = keep.unwrap();
+                pos = c;
+                acc = a;
+            }
+        }
+        assert!(cas > 50 && ep > 10 && promo > 50 && nulls > 500, "{cnt} {cas} {ep} {promo} {nulls}");
+        assert!(n.qoff == 0 || q > 50, "only {q} queen-bucket changes");
+        assert!(maxabs < 16384, "accumulator value {maxabs}");
+    }
+
     /// Incremental accumulator updates equal a full rebuild, for both sides,
     /// after every move of random games from varied positions (pawn moves,
     /// captures, en passant, promotions, castling, king moves that change
