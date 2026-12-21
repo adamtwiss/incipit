@@ -2130,13 +2130,13 @@ impl Searcher {
                     // Not singular and expected to fail high: at a cut node,
                     // where the fail-high is expected anyway, two plies less.
                     ext = if on(P::UseSeNeg2) && cut_node { -2 } else { -1 };
-                    if on(P::UseSeSbetaNeg) && sbeta >= beta {
+                    if on(P::UseSeSbetaNeg) && (sbeta >= beta || (on(P::UseSeVBetaNeg) && v >= beta)) {
                         ext -= 1;
                     }
                     self.stats.se_negative += 1;
                 } else if on(P::UseSeCutNeg1) && cut_node {
                     // Not singular at an expected cut node even with tt_score < beta.
-                    ext = -1;
+                    ext = -1 - (on(P::UseSeVBetaNeg) && v >= beta) as i32;
                     self.stats.se_negative += 1;
                 }
             }

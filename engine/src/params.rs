@@ -333,6 +333,9 @@ params! {
     // Extra negative extension (-1) when a non-singular verification also had
     // sbeta >= beta (another move already beat beta at half depth).
     UseSeSbetaNeg = "UseSeSbetaNeg", 1, 0, 1, 0;
+    // Generalize UseSeSbetaNeg to fail-soft v >= beta (both tt_score >= beta
+    // and cut-node negative extension branches).
+    UseSeVBetaNeg = "UseSeVBetaNeg", 1, 0, 1, 0;
     // Clamp the net RFP margin at or above RfpMinMargin.
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
     // Extra history bonus depth at a beta cutoff whose eval was <= alpha.
