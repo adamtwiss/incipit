@@ -236,6 +236,8 @@ impl Uci {
         // A clock keyword whose value doesn't parse: move at once rather than
         // search without a limit.
         let mut bad_clock = false;
+        // An increment or movestogo without any clock or other limit: likewise.
+        let mut clock_part = false;
         let mut i = 1;
         while i < toks.len() {
             // Integers, or decimals (truncated) from GUIs that send them.
@@ -244,6 +246,7 @@ impl Uci {
             if v.is_none() && matches!(toks[i], "wtime" | "btime" | "movetime") {
                 bad_clock = true;
             }
+            clock_part |= matches!(toks[i], "winc" | "binc" | "movestogo");
             match toks[i] {
                 // searchmoves <move> ...: every following token that is a
                 // legal move here (it ends at the next keyword).
@@ -287,6 +290,8 @@ impl Uci {
                 self.lag_ms += (lag as f64 - self.lag_ms) / 8.0;
             }
         }
+        let limited = depth != MAX_PLY as i32 || nodes.is_some() || mate.is_some() || infinite || ponder;
+        bad_clock |= clock_part && !limited;
         // Our clock missing (or unparsable) but the other side's given: use
         // theirs rather than searching without a limit.
         let time = time.or(wtime).or(btime).or(if bad_clock && movetime.is_none() { Some(0) } else { None });
@@ -632,10 +637,12 @@ fn main() {
         let started = started.clone();
         std::thread::spawn(move || {
             let stdin = std::io::stdin();
-            let mut line = String::new();
+            let mut raw = Vec::new();
             loop {
-                line.clear();
-                match stdin.lock().read_line(&mut line) {
+                raw.clear();
+                // Bytes, not a String: a path in a legacy code page isn't
+                // UTF-8, and reading it as such fails like the end of input.
+                match stdin.lock().read_until(b'\n', &mut raw) {
                     Ok(0) | Err(_) => {
                         stop.store(true, Ordering::SeqCst);
                         let _ = tx.send("quit".to_string());
@@ -643,7 +650,7 @@ fn main() {
                     }
                     _ => {}
                 }
-                let cmd = line.trim().to_string();
+                let cmd = String::from_utf8_lossy(&raw).trim().to_string();
                 let first = cmd.split_whitespace().next().unwrap_or("");
                 match first {
                     "stop" => stop.store(true, Ordering::SeqCst),

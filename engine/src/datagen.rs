@@ -54,6 +54,14 @@ fn insufficient(pos: &Position) -> bool {
     n == 3 && (pos.pieces[KNIGHT] | pos.pieces[BISHOP]) != 0
 }
 
+/// splitmix64: unrelated outputs for nearby inputs.
+fn mix(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(0x9E3779B97F4A7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+    z ^ (z >> 31)
+}
+
 /// Self-play for `seconds` on `threads` threads, each appending whole
 /// records to `{prefix}_{thread}.bin` (an existing file is extended, never
 /// truncated) and flushing every 200 of its own games. `seed` makes a run
@@ -73,7 +81,8 @@ pub fn run(threads: usize, prefix: &str, nodes: u64, seconds: u64, seed: u64) {
             } else {
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64
             };
-            let mut rng = Rng((base ^ ((t as u64 + 1).wrapping_mul(0x9E3779B97F4A7C15))) | 1);
+            // Mixed before the low bit is set, or seeds 2k and 2k + 1 would play the same games.
+            let mut rng = Rng(mix(base ^ (t as u64 + 1).wrapping_mul(0x9E3779B97F4A7C15)) | 1);
             let path = format!("{}_{}.bin", prefix, t);
             let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap_or_else(|e| {
                 eprintln!("{}: {}", path, e);
@@ -312,10 +321,7 @@ pub fn genfens(toks: &[&str]) {
     });
 
     // splitmix64 so that nearby seeds (1, 2, 3...) give unrelated streams, and never zero.
-    let mut z = seed.wrapping_add(0x9E3779B97F4A7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-    let mut rng = Rng((z ^ (z >> 31)) | 1);
+    let mut rng = Rng(mix(seed) | 1);
 
     let mut s = Searcher::new(8, Arc::new(AtomicBool::new(false)));
     s.silent = true;
