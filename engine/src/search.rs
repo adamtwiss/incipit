@@ -927,7 +927,8 @@ impl Searcher {
     }
 
     fn update_corr(&mut self, pos: &Position, depth: i32, diff: i32, prev1: usize, prev2: usize) {
-        let w = (depth + 1).min(tp(P::CorrUpdateCap));
+        let cap = tp(P::CorrUpdateCap);
+        let w = if on(P::UseCorrQuad) { ((depth + 1) * (depth + 1) / 3).clamp(1, cap) } else { (depth + 1).min(cap) };
         let target = diff.clamp(-tp(P::CorrDiffClamp), tp(P::CorrDiffClamp)) * CORR_GRAIN;
         let m = CORR_SIZE - 1;
         let lim = CORR_GRAIN * tp(P::CorrLimit);
