@@ -225,7 +225,7 @@ params! {
     // Update: an entry moves toward the search's eval error (clamped to
     // +-CorrDiffClamp cp) by min(depth + 1, CorrUpdateCap) / 256; entries are
     // kept within +-CorrLimit cp.
-    CorrUpdateCap = "CorrUpdateCap", 17, 4, 64, 3;
+    CorrUpdateCap = "CorrUpdateCap", 24, 4, 64, 3;
     CorrDiffClamp = "CorrDiffClamp", 313, 100, 1000, 45;
     CorrLimit = "CorrLimit", 41, 8, 256, 12;
     // Weight of the continuation correction (keyed by the previous move's
