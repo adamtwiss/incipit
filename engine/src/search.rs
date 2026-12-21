@@ -1708,8 +1708,12 @@ impl Searcher {
                     beta + (eval - beta) * tp(P::RfpBlendPct) / 100
                 };
             }
-            // razoring
-            if on(P::UseRazor) && eval + tp(P::RazorBase) + tp(P::RazorMul) * depth * depth <= alpha {
+            // razoring: not when alpha is a mate score, as then every eval is
+            // far below it and a quiet shorter mate would never be searched
+            if on(P::UseRazor)
+                && (alpha < MATE_BOUND || !on(P::UseRazorMateGuard))
+                && eval + tp(P::RazorBase) + tp(P::RazorMul) * depth * depth <= alpha
+            {
                 self.stats.razor_tries += 1;
                 let v = self.qsearch(pos, alpha, alpha + 1, ply);
                 if v <= alpha {
@@ -2788,6 +2792,21 @@ mod tests {
         let score = s.negamax(&pos, alpha, INF, 1, 1, false);
         assert_eq!(score, MATE - 2, "a futile killer must not discard Rd8#");
         assert_eq!(s.pv[1][0], mate);
+    }
+
+    /// Razoring stands back when alpha is a mate score: the quiet Rd8 gives a
+    /// shorter mate, which quiescence (captures only) would not see.
+    #[test]
+    fn razoring_does_not_hide_a_shorter_mate() {
+        crate::attacks::init();
+        crate::nnue::init();
+        let mut s = Searcher::new(1, Arc::new(AtomicBool::new(false)));
+        let pos = Position::from_fen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1").unwrap();
+        s.killers[1] = [pos.parse_move("d1d8").unwrap(), 0];
+        s.acc[1].refresh(&pos);
+        s.lazy[1] = LazyAcc { pos, m: 0, state: ACC_DONE };
+        let alpha = MATE - 10;
+        assert_eq!(s.negamax(&pos, alpha, alpha + 1, 2, 1, false), MATE - 2);
     }
 
     /// MultiPV: the best move is unchanged by asking for more lines (here a
