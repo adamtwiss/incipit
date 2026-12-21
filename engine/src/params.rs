@@ -251,6 +251,8 @@ params! {
     UseTtCut = "UseTtCut", 1, 0, 1, 0;
     UseRfp = "UseRfp", 1, 0, 1, 0;
     UseRazor = "UseRazor", 1, 0, 1, 0;
+    // No razoring while alpha is a mate score.
+    UseRazorMateGuard = "UseRazorMateGuard", 1, 0, 1, 0;
     UseNmp = "UseNmp", 1, 0, 1, 0;
     UseProbcut = "UseProbcut", 1, 0, 1, 0;
     UseIir = "UseIir", 1, 0, 1, 0;
