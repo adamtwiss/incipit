@@ -1643,7 +1643,12 @@ impl Searcher {
         self.stack[ply].static_eval = static_eval;
         // What the correction history added to the raw eval here: a large
         // correction marks a position whose static eval has been unreliable.
-        let eval_corr = if in_check || raw_eval == -INF { 0 } else { static_eval - raw_eval };
+        // The fifty-move damping is not part of it (UseCorrUndamped).
+        let eval_corr = if in_check || raw_eval == -INF {
+            0
+        } else {
+            static_eval - if on(P::UseCorrUndamped) { Self::damp(pos, raw_eval) } else { raw_eval }
+        };
         // Compare with our previous move's eval; if we were in check then, with the one before.
         let improving = !in_check
             && if ply >= 2 && self.stack[ply - 2].static_eval != -INF {
