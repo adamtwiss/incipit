@@ -2306,7 +2306,8 @@ impl Searcher {
         if best_score >= beta {
             let bdepth = depth
                 + (best_score > beta + tp(P::HistBonusMargin)) as i32
-                + (on(P::UseHistLowEval) && !in_check && eval <= alpha) as i32;
+                // Against the node's alpha: `alpha` is the cutoff score by now.
+                + (on(P::UseHistLowEval) && !in_check && eval <= if on(P::UseLowEvalOrig) { orig_alpha } else { alpha }) as i32;
             // Never negative, whatever the tuned values: a cutoff must not
             // lower its move's history (nor raise the failed ones').
             let bonus = (tp(P::HistMul) * bdepth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
