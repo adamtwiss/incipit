@@ -334,6 +334,8 @@ params! {
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
     // Extra history bonus depth at a beta cutoff whose eval was <= alpha.
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
+    // Extra history bonus depth when a quiet cutoff overturns a failing TT move.
+    UseHistTtOverturn = "UseHistTtOverturn", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
     // After an aspiration fail-high the root is searched one ply shallower
