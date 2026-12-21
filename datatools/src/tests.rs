@@ -537,3 +537,30 @@ fn oldbin_skips_corrupt_records() {
     oldbin::rebuild(&data, &mut stats, |_| {});
     assert_eq!((stats.records, stats.corrupt, stats.first_corrupt), (4, 2, Some(1)));
 }
+
+/// A shard cut off among a game's tags: the next game keeps its own result.
+#[test]
+fn pgn_cut_in_tags_does_not_merge_games() {
+    crate::attacks::init();
+    let text =
+        "[Event \"x\"]\n[Result \"0-1\"]\n[Event \"x\"]\n[Result \"1-0\"]\n\n1. e4 {+0.30/10} e5 {-0.25/10} 1-0\n";
+    let games = pgn::split_games(text);
+    assert_eq!(games.len(), 2);
+    assert!(games[0].movetext.is_empty());
+    assert_eq!(pgn::to_game(&games[1]).unwrap().wdl, viri::WDL_WHITE_WIN);
+}
+
+/// Games that ended by accident, or whose two results disagree, aren't used.
+#[test]
+fn pgn_unusable_results_rejected() {
+    crate::attacks::init();
+    let game = |term: &str, end: &str| {
+        let t = format!("[Result \"1-0\"]\n[Termination \"{term}\"]\n\n1. e4 {{+0.30/10}} e5 {{-0.25/10}} {end}\n");
+        pgn::to_game(&pgn::split_games(&t)[0]).is_ok()
+    };
+    for t in ["abandoned", "time forfeit", "illegal move", "unterminated"] {
+        assert!(!game(t, "1-0"), "{t}");
+    }
+    assert!(game("adjudication", "1-0") && game("normal", "1-0"));
+    assert!(!game("normal", "0-1"));
+}

@@ -18,8 +18,9 @@ impl PgnGame {
     }
 }
 
-/// Splits PGN text into games. A game starts at a tag line following movetext
-/// (or at the first tag line).
+/// Splits PGN text into games. A game starts at a tag line following movetext,
+/// at the first tag line, or at a tag the current game already has: a file cut
+/// off among a game's tags must not lend its result to the next game.
 #[cfg(test)]
 pub fn split_games(text: &str) -> Vec<PgnGame> {
     Games::new(text.as_bytes()).collect::<std::io::Result<_>>().unwrap()
@@ -53,13 +54,18 @@ impl<R: std::io::BufRead> Iterator for Games<R> {
             }
             let t = self.line.trim();
             if t.starts_with('[') && t.ends_with(']') && !(self.in_movetext && t.contains('{')) {
+                let tag = parse_tag(t);
+                let repeated = match (&self.cur, &tag) {
+                    (Some(g), Some((k, _))) => g.tag(k).is_some(),
+                    _ => false,
+                };
                 let mut done = None;
-                if self.in_movetext || self.cur.is_none() {
+                if self.in_movetext || repeated || self.cur.is_none() {
                     done = self.cur.take();
                     self.cur = Some(PgnGame { tags: Vec::new(), movetext: String::new() });
                     self.in_movetext = false;
                 }
-                if let Some((k, v)) = parse_tag(t) {
+                if let Some((k, v)) = tag {
                     self.cur.as_mut().unwrap().tags.push((k, v));
                 }
                 if let Some(g) = done {
@@ -156,8 +162,21 @@ pub fn moves_with_comments(g: &PgnGame) -> Result<Vec<(Position, Move, String)>,
     Ok(out)
 }
 
+/// Terminations whose result says nothing about the position: a crash, a
+/// disconnect, a lost clock or a match stopped mid-game.
+const BAD_TERMINATIONS: [&str; 4] = ["abandoned", "time forfeit", "illegal move", "unterminated"];
+
 /// Converts one PGN game. Returns Err with a reason if it can't be used.
 pub fn to_game(g: &PgnGame) -> Result<Game, String> {
+    if let Some(t) = g.tag("Termination") {
+        if BAD_TERMINATIONS.iter().any(|b| t.eq_ignore_ascii_case(b)) {
+            return Err(format!("termination \"{}\"", t));
+        }
+    }
+    let result = g.movetext.split_whitespace().last().filter(|t| matches!(*t, "1-0" | "0-1" | "1/2-1/2"));
+    if result.is_some() && result != g.tag("Result") {
+        return Err(format!("result tag {:?} but the moves end in {:?}", g.tag("Result"), result));
+    }
     let wdl = match g.tag("Result") {
         Some("1-0") => viri::WDL_WHITE_WIN,
         Some("0-1") => viri::WDL_BLACK_WIN,
