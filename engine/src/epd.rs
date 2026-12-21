@@ -202,12 +202,18 @@ fn why_rejected(fen: &str) -> &'static str {
         return "malformed FEN:";
     }
     let count = |set: &str| board.chars().filter(|&c| set.contains(c)).count();
+    // Pawns plus pieces beyond the starting set, as `from_fen` counts them.
+    let promoted = |set: &str| -> usize {
+        set.chars().zip([0, 1, 2, 2, 2]).map(|(c, start)| count(&c.to_string()).saturating_sub(start)).sum()
+    };
     if count("K") != 1 || count("k") != 1 {
         "not one king a side:"
     } else if count("PNBRQK") > 16 || count("pnbrqk") > 16 {
         "more than 16 pieces a side (impossible in a game; the net's material buckets stop at 32):"
     } else if ranks[0].contains(['p', 'P']) || ranks[7].contains(['p', 'P']) {
         "pawn on a back rank:"
+    } else if promoted("PQRBN") > 8 || promoted("pqrbn") > 8 {
+        "too many promoted pieces for the pawns left:"
     } else {
         "side not to move is in check:"
     }
@@ -462,6 +468,7 @@ mod tests {
         assert_eq!(w("rnbqk0nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"), "malformed");
         assert_eq!(w("rnbq1bnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"), "not");
         assert_eq!(w("P6k/8/8/8/8/8/8/K7 w - -"), "pawn");
+        assert_eq!(w("NNNNNNNN/NNN5/8/8/8/8/8/K6k w - -"), "too");
         assert_eq!(w("k7/8/8/8/8/8/8/K6R w - -"), "side");
     }
 
