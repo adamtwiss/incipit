@@ -312,6 +312,8 @@ params! {
     // Quadratic depth weighting for correction-history updates: dampens
     // shallow leaf noise and gives deeper searches proportionally more weight.
     UseCorrQuad = "UseCorrQuad", 1, 0, 1, 0;
+    // Dampen the update step on the 768-slot continuation correction tables.
+    UseCorrContDamp = "UseCorrContDamp", 1, 0, 1, 0;
     // LMR by the child's static eval: one ply less for a move whose child eval
     // (mover's view) is at least alpha - CevLmrMargin, one more below
     // alpha - CevLmrMore.
