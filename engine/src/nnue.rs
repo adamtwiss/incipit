@@ -75,6 +75,9 @@ const TAG_OUTPUT_BUCKETS: u16 = 0x0004;
 const TAG_LAYER: u16 = 0x0005;
 const TAG_QUANT: u16 = 0x0006;
 const TAG_LAYER_QUANT: u16 = 0x0007;
+/// Queen buckets: a second set of king-bucketed piece rows, used while any
+/// queen is on the board (payload: 2).
+const TAG_QUEEN_BUCKETS: u16 = 0x0008;
 const OPTIONAL: u16 = 0x8000;
 const INPUT_PSQ768: u16 = 1;
 /// Pawn-pair inputs (src/pawnpairs.rs): shared by every king bucket, so their
@@ -120,7 +123,10 @@ static NET_BYTES: &[u8] = &EMBEDDED.0;
 
 pub struct Network {
     h: usize,
-    nkb: usize, // king buckets
+    nkb: usize, // sets of piece rows: king buckets times queen buckets
+    /// Feature offset of the queen buckets' rows (king buckets x 768), or 0
+    /// for a net without queen buckets.
+    qoff: usize,
     mirror: bool,
     refresh_on_king_move: bool,
     king_bucket: [u8; 64],
@@ -406,6 +412,7 @@ fn load_layers(d: &[u8]) -> Result<Network, String> {
 
     let mut inputs = None;
     let mut kb = None;
+    let mut qbk = 1;
     let mut ft = None;
     let mut outb = None;
     let mut layers = Vec::new();
@@ -437,6 +444,10 @@ fn load_layers(d: &[u8]) -> Result<Network, String> {
             TAG_KING_BUCKETS => {
                 need(68)?;
                 kb = Some((p[0] as usize, p[1] != 0, <[u8; 64]>::try_from(&p[4..68]).unwrap()));
+            }
+            TAG_QUEEN_BUCKETS => {
+                need(1)?;
+                qbk = p[0] as usize;
             }
             TAG_FT => {
                 need(8)?;
@@ -500,6 +511,9 @@ fn load_layers(d: &[u8]) -> Result<Network, String> {
     if nkb == 0 || king_bucket.iter().any(|&b| b as usize >= nkb) {
         return Err(format!("king bucket table doesn't match {} bucket(s)", nkb));
     }
+    if qbk != 1 && qbk != 2 {
+        return Err(format!("unsupported queen buckets {}", qbk));
+    }
     let (h, act, wt, bt) = ft.ok_or_else(|| missing("FEATURE_TRANSFORMER"))?;
     if h == 0 || h > MAX_H || h % 32 != 0 {
         return Err(format!("hidden size {} unsupported (must be a multiple of 32, at most {})", h, MAX_H));
@@ -524,11 +538,12 @@ fn load_layers(d: &[u8]) -> Result<Network, String> {
         return Err("a pairwise feature transformer needs a hidden layer".into());
     }
     if layers.len() == 2 || layers.len() == 3 {
+        let qoff = if qbk == 2 { nkb * 768 } else { 0 };
         return load_hidden(
             d,
             header,
             h,
-            nkb,
+            nkb * qbk,
             mirror,
             king_bucket,
             act,
@@ -541,10 +556,11 @@ fn load_layers(d: &[u8]) -> Result<Network, String> {
             pp,
             ppw,
             thr,
-        );
+        )
+        .map(|n| Network { qoff, refresh_on_king_move: nkb > 1 || mirror, ..n });
     }
-    if pp || thr.is_some() {
-        return Err("pawn-pair and threat inputs need a hidden layer".into());
+    if pp || thr.is_some() || qbk > 1 {
+        return Err("pawn-pair, threat and queen-bucket inputs need a hidden layer".into());
     }
     let &[(lin, lout, lact, lwt, lbt, lflags)] = layers.as_slice() else {
         return Err(format!("{} layers after the feature transformer; one to three are supported", layers.len()));
@@ -591,6 +607,7 @@ fn load_layers(d: &[u8]) -> Result<Network, String> {
         king_bucket,
         screlu: act == ACT_SCRELU,
         nkb,
+        qoff: 0,
         bucket_of: std::array::from_fn(|pieces| {
             (pieces.saturating_sub(2) / 32usize.div_ceil(buckets)).min(buckets - 1) as u8
         }),
@@ -817,6 +834,7 @@ fn load_hidden(
         king_bucket,
         screlu: true,
         nkb,
+        qoff: 0,
         bucket_of: std::array::from_fn(|pieces| {
             (pieces.saturating_sub(2) / 32usize.div_ceil(buckets)).min(buckets - 1) as u8
         }),
@@ -863,12 +881,32 @@ fn net() -> &'static Network {
     unsafe { &*NET }
 }
 
-/// (feature offset of the king bucket, square xor) for perspective p.
+/// Whether pos uses the queen buckets' rows: the net has them and a queen is
+/// on the board.
 #[inline(always)]
-fn kinfo(n: &Network, p: usize, ksq: usize) -> (usize, usize) {
+fn qon(n: &Network, pos: &Position) -> bool {
+    n.qoff != 0 && (pos.pcs(WHITE, QUEEN) | pos.pcs(BLACK, QUEEN)) != 0
+}
+
+/// (feature offset of the king (and queen) bucket, square xor) for
+/// perspective p in pos.
+#[inline(always)]
+fn kinfo(n: &Network, p: usize, pos: &Position) -> (usize, usize) {
+    let ksq = pos.king_sq(p);
     let ks = if p == WHITE { ksq } else { ksq ^ 56 };
     let x = if n.mirror && (ks & 7) >= 4 { 7 } else { 0 };
-    (n.king_bucket[ks] as usize * 768, x)
+    (n.king_bucket[ks] as usize * 768 + if qon(n, pos) { n.qoff } else { 0 }, x)
+}
+
+/// Whether perspective p's accumulator for child (pos after a move of
+/// `mover`) is rebuilt through the refresh cache: the side to move's king
+/// moved to another bucket or mirror state, or the queen bucket changed (a
+/// last queen captured or a first one promoted), which changes every row of
+/// both perspectives.
+#[inline(always)]
+fn rebuilds(n: &Network, p: usize, pos: &Position, child: &Position, mover: u8) -> bool {
+    (n.refresh_on_king_move && p == pos.stm && pc_type(mover) == KING && kinfo(n, p, child) != kinfo(n, p, pos))
+        || (n.qoff != 0 && qon(n, pos) != qon(n, child))
 }
 
 #[inline(always)]
@@ -1069,7 +1107,7 @@ fn add_sub_rows8(dst: &mut [i16], src: &[i16], adds: &[&[i16]], subs: &[&[i16]],
 #[inline(never)]
 fn refresh_persp<const H: usize>(acc: &mut Acc, n: &Network, p: usize, pos: &Position) {
     let h = hidden::<H>(n);
-    let ki = kinfo(n, p, pos.king_sq(p));
+    let ki = kinfo(n, p, pos);
     let v = acc.side_mut(p, h);
     v.copy_from_slice(&n.ftb[..h]);
     for sq in Bits(pos.occ()) {
@@ -1108,12 +1146,11 @@ fn add_threats(v: &mut [i16], n: &Network, h: usize, p: usize, pos: &Position, x
     }
 }
 
-/// Whether `update` rebuilds perspective p through the refresh cache: the
-/// side to move's king moved to another bucket or mirror state.
+/// Whether `update` rebuilds perspective p through the refresh cache (see
+/// `rebuilds`).
 #[inline(always)]
-fn refreshes(n: &Network, p: usize, pos: &Position, m: Move) -> bool {
-    let pc = pos.board[mfrom(m)];
-    n.refresh_on_king_move && p == pos.stm && pc_type(pc) == KING && kinfo(n, p, mto(m)) != kinfo(n, p, pos.king_sq(p))
+fn refreshes(n: &Network, p: usize, pos: &Position, child: &Position, m: Move) -> bool {
+    rebuilds(n, p, pos, child, pos.board[mfrom(m)])
 }
 
 /// Rebuilds perspective p of `acc` for `pos` through the cache entry for p's
@@ -1123,7 +1160,7 @@ fn refreshes(n: &Network, p: usize, pos: &Position, m: Move) -> bool {
 #[inline(never)]
 fn refresh_cached<const H: usize>(acc: &mut Acc, n: &Network, p: usize, pos: &Position, cache: &mut RefreshCache) {
     let h = hidden::<H>(n);
-    let ki = kinfo(n, p, pos.king_sq(p));
+    let ki = kinfo(n, p, pos);
     let idx = (p * n.nkb + ki.0 / 768) * 2 + (ki.1 != 0) as usize;
     let e = &mut cache.entries[idx];
     // The pawn pairs that changed since the entry was last used (pair rows
@@ -1245,13 +1282,13 @@ fn update_thr<const H: usize>(
         subs[1] = (pos.board[to], to);
         ns = 2;
     }
-    let ki = [kinfo(n, 0, pos.king_sq(0)), kinfo(n, 1, pos.king_sq(1))];
+    let ki = [kinfo(n, 0, pos), kinfo(n, 1, pos)];
     // A king changing bucket keeps its threats when its mirror state stays:
     // that perspective is built from the cache entries instead (below).
-    let bucket = [refreshes(n, 0, pos, m), refreshes(n, 1, pos, m)];
+    let bucket = [refreshes(n, 0, pos, child, m), refreshes(n, 1, pos, child, m)];
     let mut full = [false; 2];
     for p in 0..2 {
-        full[p] = bucket[p] && kinfo(n, p, to).1 != ki[p].1;
+        full[p] = bucket[p] && kinfo(n, p, child).1 != ki[p].1;
     }
     // [perspective][add?][row]: only the first cnt entries are written and read.
     let mut r8 = [[[MaybeUninit::<*const i8>::uninit(); CAP]; 2]; 2];
@@ -1375,7 +1412,7 @@ fn update_thr<const H: usize>(
 /// mirror state.
 #[inline(always)]
 fn entry_index(n: &Network, p: usize, pos: &Position) -> usize {
-    let ki = kinfo(n, p, pos.king_sq(p));
+    let ki = kinfo(n, p, pos);
     (p * n.nkb + ki.0 / 768) * 2 + (ki.1 != 0) as usize
 }
 
@@ -1383,7 +1420,7 @@ fn entry_index(n: &Network, p: usize, pos: &Position) -> usize {
 /// returns its values.
 #[inline(always)]
 fn sync_entry(n: &Network, h: usize, p: usize, pos: &Position, e: &mut CacheEntry) -> *const i16 {
-    let ki = kinfo(n, p, pos.king_sq(p));
+    let ki = kinfo(n, p, pos);
     if n.pp {
         let old = (e.bb[make_pc(PAWN, WHITE) as usize], e.bb[make_pc(PAWN, BLACK) as usize]);
         let new = (pos.pcs(WHITE, PAWN), pos.pcs(BLACK, PAWN));
@@ -1736,8 +1773,8 @@ fn update_pieces<const H: usize>(
         return;
     }
     for p in 0..2 {
-        let ki = kinfo(n, p, pos.king_sq(p));
-        if n.refresh_on_king_move && p == us && pc_type(pc) == KING && kinfo(n, p, to) != ki {
+        let ki = kinfo(n, p, pos);
+        if rebuilds(n, p, pos, child, pc) {
             refresh_cached::<H>(acc, n, p, child, cache);
             continue;
         }
@@ -1777,11 +1814,11 @@ fn update_pawns<const H: usize>(
     let h = hidden::<H>(n);
     let old = (pos.pcs(WHITE, PAWN), pos.pcs(BLACK, PAWN));
     let new = (child.pcs(WHITE, PAWN), child.pcs(BLACK, PAWN));
-    let us = pos.stm;
     for p in 0..2 {
-        let ki = kinfo(n, p, pos.king_sq(p));
-        // A king capturing a pawn may change its bucket or mirror state.
-        if n.refresh_on_king_move && p == us && pc_type(subs[0].0) == KING && kinfo(n, p, add.1) != ki {
+        let ki = kinfo(n, p, pos);
+        // A king capturing a pawn may change its bucket or mirror state; a
+        // pawn promoting to the first queen changes the queen bucket.
+        if rebuilds(n, p, pos, child, subs[0].0) {
             refresh_cached::<H>(acc, n, p, child, cache);
             continue;
         }
@@ -3532,6 +3569,11 @@ mod tests {
 
     /// `synth_net` with threat inputs of variant `thr` (small i8 rows, last).
     fn synth_net_thr(pp: Option<usize>, thr: Option<usize>, seed: u64) -> Vec<u8> {
+        synth_net_q(pp, thr, 1, seed)
+    }
+
+    /// `synth_net_thr` with `qb` queen buckets (1 or 2).
+    fn synth_net_q(pp: Option<usize>, thr: Option<usize>, qb: usize, seed: u64) -> Vec<u8> {
         let (h, nkb, nb, l1, l2) = (128usize, 32usize, 8usize, 16usize, 16usize);
         let mut r = seed | 1;
         let mut next = move || {
@@ -3564,6 +3606,9 @@ mod tests {
         let mut p = vec![nkb as u8, 1, 0, 0];
         p.extend((0..64).map(|sq| ((sq / 8) * 4 + (sq % 8).min(7 - sq % 8)) as u8));
         field(&mut f, TAG_KING_BUCKETS, &p);
+        if qb > 1 {
+            field(&mut f, TAG_QUEEN_BUCKETS, &[qb as u8, 0, 0, 0]);
+        }
         let mut p = (h as u32).to_le_bytes().to_vec();
         p.extend_from_slice(&[ACT_PAIRWISE, TYPE_I16, TYPE_I16, 0]);
         field(&mut f, TAG_FT, &p);
@@ -3594,7 +3639,7 @@ mod tests {
         d.extend_from_slice(&(header as u32).to_le_bytes());
         d.extend_from_slice(&f);
         d.resize(header, 0);
-        let rows = nkb * 768 + pp.map_or(0, crate::pawnpairs::features);
+        let rows = nkb * qb * 768 + pp.map_or(0, crate::pawnpairs::features);
         for _ in 0..rows * h + h {
             d.extend_from_slice(&((next() % 401) as i16 - 200).to_le_bytes());
         }
@@ -3682,15 +3727,25 @@ mod tests {
             "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",
             "4k3/p1p1p1p1/1p1p1p1p/P1P1P1P1/1P1P1P1P/8/8/4K3 w - - 0 1",
             "bqnb1rkr/pp3ppp/3ppn2/2p5/5P2/P2P4/NPP1P1PP/BQ1BNRKR w HFhf - 2 9",
+            // Queens to trade and pawns to promote, for the queen buckets.
+            "3qk3/1P6/8/3q4/3Q4/8/6p1/3QK3 w - - 0 1",
         ];
-        let cases =
-            [(None, None), (Some(0), None), (Some(1), None), (Some(2), None), (Some(2), Some(0)), (None, Some(2))];
-        for (pp, thr) in cases {
-            let n = load(&synth_net_thr(pp, thr, 0x1234_5678)).unwrap();
-            assert_eq!((n.pp, n.ppw, n.thr), (pp.is_some(), pp.unwrap_or(0), thr));
+        let cases = [
+            (None, None, 1),
+            (Some(0), None, 1),
+            (Some(1), None, 1),
+            (Some(2), None, 1),
+            (Some(2), Some(0), 1),
+            (None, Some(2), 1),
+            (None, None, 2),
+            (Some(2), Some(0), 2),
+        ];
+        for (pp, thr, qb) in cases {
+            let n = load(&synth_net_q(pp, thr, qb, 0x1234_5678)).unwrap();
+            assert_eq!((n.pp, n.ppw, n.thr, n.qoff != 0), (pp.is_some(), pp.unwrap_or(0), thr, qb == 2));
             let mut cache = RefreshCache::with_net(&n);
             let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-            let mut checked = 0;
+            let (mut checked, mut qchanges) = (0, 0);
             for g in 0..60 {
                 let mut pos = Position::from_fen(starts[g % starts.len()]).unwrap();
                 let mut acc = Acc::new();
@@ -3716,6 +3771,7 @@ mod tests {
                     let m = legal[(seed % legal.len() as u64) as usize];
                     let mut child = pos;
                     child.make_move(m);
+                    qchanges += (qon(&n, &pos) != qon(&n, &child)) as usize;
                     let mut inc = Acc::new();
                     update::<128>(&mut inc, &n, &acc, &pos, &child, m, &mut cache);
                     let mut full = Acc::new();
@@ -3724,9 +3780,10 @@ mod tests {
                     }
                     assert!(
                         inc.v[..256] == full.v[..256],
-                        "pawn pairs {:?}, threats {:?}: incremental != refresh after {} in {}",
+                        "pawn pairs {:?}, threats {:?}, queen buckets {}: incremental != refresh after {} in {}",
                         pp,
                         thr,
+                        qb,
                         pos.move_uci(m),
                         pos.to_fen()
                     );
@@ -3736,6 +3793,7 @@ mod tests {
                 }
             }
             assert!(checked > 3000, "only {} positions checked", checked);
+            assert!(qb == 1 || qchanges >= 10, "only {} queen-bucket changes", qchanges);
         }
     }
 
