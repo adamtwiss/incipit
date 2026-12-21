@@ -329,6 +329,7 @@ params! {
     UseBsaLmr = "UseBsaLmr", 1, 0, 1, 0;
     UseRfpPidx = "UseRfpPidx", 0, 0, 1, 0;
     UseUncRfp = "UseUncRfp", 1, 0, 1, 0;
+    UseCorrUndamped = "UseCorrUndamped", 1, 0, 1, 0;
     UseHorizonExt = "UseHorizonExt", 1, 0, 1, 0;
     // No null-move pruning at a node whose beta is a draw score (0, or +-1
     // with UseDrawJitter): the side to move would claim the draw.
