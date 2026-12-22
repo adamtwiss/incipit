@@ -314,6 +314,8 @@ params! {
     // Quadratic depth weighting for correction-history updates: dampens
     // shallow leaf noise and gives deeper searches proportionally more weight.
     UseCorrQuad = "UseCorrQuad", 1, 0, 1, 0;
+    // Steeper depth-squared weighting curve (depth^2) in update_corr.
+    UseCorrDepthSq = "UseCorrDepthSq", 1, 0, 1, 0;
     // LMR by the child's static eval: one ply less for a move whose child eval
     // (mover's view) is at least alpha - CevLmrMargin, one more below
     // alpha - CevLmrMore.
