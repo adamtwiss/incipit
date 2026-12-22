@@ -3,7 +3,7 @@ use crate::nnue::{self, Acc};
 use crate::params::{on, tp, P};
 use crate::position::*;
 use crate::tt::*;
-use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -447,13 +447,13 @@ fn upd_shared(h: &AtomicI16, bonus: i32) {
 /// offset, as with the per-thread tables.
 pub struct SharedHist {
     cont: [[AtomicI16; 768]; 768],
-    corr: [[AtomicI32; CORR_SIZE]; 2],
-    corr_np: [[[AtomicI32; CORR_SIZE]; 2]; 2],
+    corr: [[AtomicI16; CORR_SIZE]; 2],
+    corr_np: [[[AtomicI16; CORR_SIZE]; 2]; 2],
     /// Continuation correction: by side to move and the previous move's
     /// piece-square (as the continuation history indexes it; 0 = none).
-    corr_cont: [[AtomicI32; 768]; 2],
+    corr_cont: [[AtomicI16; 768]; 2],
     /// The same keyed by our own move two plies back.
-    corr_cont2: [[AtomicI32; 768]; 2],
+    corr_cont2: [[AtomicI16; 768]; 2],
 }
 
 impl SharedHist {
@@ -472,7 +472,7 @@ impl SharedHist {
             .chain(self.corr_np.iter().flatten().flatten())
             .chain(self.corr_cont.iter().flatten())
             .chain(self.corr_cont2.iter().flatten())
-            .map(|x| x.load(Ordering::Relaxed).abs())
+            .map(|x| (x.load(Ordering::Relaxed) as i32).abs())
             .max()
             .unwrap();
         (c, k)
@@ -912,16 +912,16 @@ impl Searcher {
             return Self::damp(pos, raw).clamp(-MATE_BOUND + 1, MATE_BOUND - 1);
         }
         let (corr, corr_np) = (&self.sh.corr[pos.stm], &self.sh.corr_np[pos.stm]);
-        let mut c = tp(P::CorrPawnWeight) * corr[(pos.pawn_key as usize) & m].load(Ordering::Relaxed)
+        let mut c = tp(P::CorrPawnWeight) * corr[(pos.pawn_key as usize) & m].load(Ordering::Relaxed) as i32
             + tp(P::CorrNonPawnWeight)
-                * (corr_np[0][(pos.np_key[0] as usize) & m].load(Ordering::Relaxed)
-                    + corr_np[1][(pos.np_key[1] as usize) & m].load(Ordering::Relaxed));
+                * (corr_np[0][(pos.np_key[0] as usize) & m].load(Ordering::Relaxed) as i32
+                    + corr_np[1][(pos.np_key[1] as usize) & m].load(Ordering::Relaxed) as i32);
         if on(P::UseCorrCont) {
             // Row 0 (no previous move) is never updated, so it reads as 0.
-            c += tp(P::CorrContWeight) * self.sh.corr_cont[pos.stm][prev1].load(Ordering::Relaxed);
+            c += tp(P::CorrContWeight) * self.sh.corr_cont[pos.stm][prev1].load(Ordering::Relaxed) as i32;
         }
         if on(P::UseCorrCont2) {
-            c += tp(P::CorrCont2Weight) * self.sh.corr_cont2[pos.stm][prev2].load(Ordering::Relaxed);
+            c += tp(P::CorrCont2Weight) * self.sh.corr_cont2[pos.stm][prev2].load(Ordering::Relaxed) as i32;
         }
         Self::damp(pos, raw + c / (128 * CORR_GRAIN)).clamp(-MATE_BOUND + 1, MATE_BOUND - 1)
     }
@@ -931,7 +931,7 @@ impl Searcher {
         let w = if on(P::UseCorrQuad) { ((depth + 1) * (depth + 1) / 3).clamp(1, cap) } else { (depth + 1).min(cap) };
         let target = diff.clamp(-tp(P::CorrDiffClamp), tp(P::CorrDiffClamp)) * CORR_GRAIN;
         let m = CORR_SIZE - 1;
-        let lim = CORR_GRAIN * tp(P::CorrLimit);
+        let lim = (CORR_GRAIN * tp(P::CorrLimit)).min(i16::MAX as i32);
         // Load then store, not an atomic read-modify-write: when two threads
         // update an entry at once one update is lost, which costs less.
         // UseCorrIncr: each entry moves by w/256 of the residual (diff is the
@@ -940,10 +940,10 @@ impl Searcher {
         // toward the residual, which settles at error / (1 + combined weight):
         // the correction feeds back against itself and stays short.
         let incr = on(P::UseCorrIncr);
-        let f = |e: &AtomicI32| {
-            let v = e.load(Ordering::Relaxed);
+        let f = |e: &AtomicI16| {
+            let v = e.load(Ordering::Relaxed) as i32;
             let n = if incr { v + target * w / 256 } else { (v * (256 - w) + target * w) / 256 };
-            e.store(n.clamp(-lim, lim), Ordering::Relaxed)
+            e.store(n.clamp(-lim, lim) as i16, Ordering::Relaxed)
         };
         let (corr, corr_np) = (&self.sh.corr[pos.stm], &self.sh.corr_np[pos.stm]);
         f(&corr[(pos.pawn_key as usize) & m]);
