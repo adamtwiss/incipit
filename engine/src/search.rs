@@ -2403,15 +2403,37 @@ impl Searcher {
     ) {
         let pc = pos.board[mfrom(m)] as usize;
         let ci = pc * 64 + mto(m);
-        upd(&mut self.hist[pos.stm][th(threats, mfrom(m), mto(m))][mfrom(m)][mto(m)], bonus);
+        if !on(P::UseContCoupledGrav) {
+            upd(&mut self.hist[pos.stm][th(threats, mfrom(m), mto(m))][mfrom(m)][mto(m)], bonus);
+            if prev1 != 0 {
+                upd_shared(&self.sh.cont[prev1][ci], bonus);
+            }
+            if prev2 != 0 {
+                upd_shared(&self.sh.cont[prev2][ci], bonus);
+            }
+            if prev4 != 0 {
+                upd_shared(&self.sh.cont[prev4][ci], bonus);
+            }
+            return;
+        }
+        let main_slot = &mut self.hist[pos.stm][th(threats, mfrom(m), mto(m))][mfrom(m)][mto(m)];
+        let mv = *main_slot as i32;
+        let c1 = if prev1 != 0 { self.sh.cont[prev1][ci].load(Ordering::Relaxed) as i32 } else { 0 };
+        let c2 = if prev2 != 0 { self.sh.cont[prev2][ci].load(Ordering::Relaxed) as i32 } else { 0 };
+        let c4 = if prev4 != 0 { self.sh.cont[prev4][ci].load(Ordering::Relaxed) as i32 } else { 0 };
+        let ab = bonus.abs();
+        *main_slot = (mv + bonus - mv * ab / 16384) as i16;
+        let h = (mv + cont_w(c1, tp(P::ContW1)) + cont_w(c2, tp(P::ContW2)) + cont_w(c4, tp(P::ContW4)))
+            .clamp(-32768, 32768);
+        let delta = bonus - h * ab / 32768;
         if prev1 != 0 {
-            upd_shared(&self.sh.cont[prev1][ci], bonus);
+            self.sh.cont[prev1][ci].store((c1 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
         }
         if prev2 != 0 {
-            upd_shared(&self.sh.cont[prev2][ci], bonus);
+            self.sh.cont[prev2][ci].store((c2 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
         }
         if prev4 != 0 {
-            upd_shared(&self.sh.cont[prev4][ci], bonus);
+            self.sh.cont[prev4][ci].store((c4 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
         }
     }
 
