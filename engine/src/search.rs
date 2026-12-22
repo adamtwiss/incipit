@@ -940,9 +940,19 @@ impl Searcher {
         // toward the residual, which settles at error / (1 + combined weight):
         // the correction feeds back against itself and stays short.
         let incr = on(P::UseCorrIncr);
+        let grav = on(P::UseCorrGravity);
         let f = |e: &AtomicI32| {
             let v = e.load(Ordering::Relaxed);
-            let n = if incr { v + target * w / 256 } else { (v * (256 - w) + target * w) / 256 };
+            let n = if incr {
+                let delta = target * w / 256;
+                if grav {
+                    v + delta - (v as i64 * delta.abs() as i64 / (2 * lim as i64)) as i32
+                } else {
+                    v + delta
+                }
+            } else {
+                (v * (256 - w) + target * w) / 256
+            };
             e.store(n.clamp(-lim, lim), Ordering::Relaxed)
         };
         let (corr, corr_np) = (&self.sh.corr[pos.stm], &self.sh.corr_np[pos.stm]);
