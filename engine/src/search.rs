@@ -940,20 +940,21 @@ impl Searcher {
         // toward the residual, which settles at error / (1 + combined weight):
         // the correction feeds back against itself and stays short.
         let incr = on(P::UseCorrIncr);
-        let f = |e: &AtomicI32| {
+        let f = |e: &AtomicI32, wt: i32| {
             let v = e.load(Ordering::Relaxed);
-            let n = if incr { v + target * w / 256 } else { (v * (256 - w) + target * w) / 256 };
+            let n = if incr { v + target * wt / 256 } else { (v * (256 - wt) + target * wt) / 256 };
             e.store(n.clamp(-lim, lim), Ordering::Relaxed)
         };
         let (corr, corr_np) = (&self.sh.corr[pos.stm], &self.sh.corr_np[pos.stm]);
-        f(&corr[(pos.pawn_key as usize) & m]);
-        f(&corr_np[0][(pos.np_key[0] as usize) & m]);
-        f(&corr_np[1][(pos.np_key[1] as usize) & m]);
+        f(&corr[(pos.pawn_key as usize) & m], w);
+        f(&corr_np[0][(pos.np_key[0] as usize) & m], w);
+        f(&corr_np[1][(pos.np_key[1] as usize) & m], w);
+        let cw1 = if on(P::UseCorrContBoost) { (w * 3 / 2).max(w + 1) } else { w };
         if on(P::UseCorrCont) && prev1 != 0 {
-            f(&self.sh.corr_cont[pos.stm][prev1]);
+            f(&self.sh.corr_cont[pos.stm][prev1], cw1);
         }
         if on(P::UseCorrCont2) && prev2 != 0 {
-            f(&self.sh.corr_cont2[pos.stm][prev2]);
+            f(&self.sh.corr_cont2[pos.stm][prev2], w);
         }
     }
 
