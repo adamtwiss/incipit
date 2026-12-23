@@ -339,6 +339,9 @@ params! {
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
     // Extra history bonus depth at a beta cutoff whose eval was <= alpha.
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
+    // Decouple failed-move history malus from cutoff-only bdepth boosts,
+    // using 1.25x plain-depth bonus (clamped to HistMax) for failed moves.
+    UseHistMalusAsym = "UseHistMalusAsym", 1, 0, 1, 0;
     // Coupled residual gravity on continuation-history updates: main history
     // keeps its own gravity while cont1/2/4 use the combined quiet_history sum.
     UseContCoupledGrav = "UseContCoupledGrav", 1, 0, 1, 0;

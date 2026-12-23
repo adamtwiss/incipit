@@ -2310,6 +2310,12 @@ impl Searcher {
             // Never negative, whatever the tuned values: a cutoff must not
             // lower its move's history (nor raise the failed ones').
             let bonus = (tp(P::HistMul) * bdepth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
+            let malus = if on(P::UseHistMalusAsym) {
+                let dbonus = (tp(P::HistMul) * depth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
+                (dbonus * 5 / 4).min(tp(P::HistMax))
+            } else {
+                bonus
+            };
             let m = best_move;
             if !is_noisy(m) {
                 if self.killers[ply][0] != m {
@@ -2318,7 +2324,7 @@ impl Searcher {
                 }
                 self.update_quiet(pos, m, bonus, prev1, prev2, prev4, threats);
                 for k in 0..nq {
-                    self.update_quiet(pos, quiets[k], -bonus, prev1, prev2, prev4, threats);
+                    self.update_quiet(pos, quiets[k], -malus, prev1, prev2, prev4, threats);
                 }
             } else {
                 let pc = pos.board[mfrom(m)] as usize;
@@ -2329,7 +2335,7 @@ impl Searcher {
                 let cm = capts[k];
                 let pc = pos.board[mfrom(cm)] as usize;
                 let ct = pos.captured_type(cm);
-                upd(&mut self.capt[pc][mto(cm)][ct], -bonus);
+                upd(&mut self.capt[pc][mto(cm)][ct], -malus);
             }
         } else if alpha == orig_alpha && excluded == 0 && ply >= 1 && tp(P::PriorBonusPct) > 0 {
             // Fail low: the opponent's last move, if quiet, held against every reply.
