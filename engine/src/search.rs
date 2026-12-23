@@ -454,6 +454,8 @@ pub struct SharedHist {
     corr_cont: [[AtomicI16; 768]; 2],
     /// The same keyed by our own move two plies back.
     corr_cont2: [[AtomicI16; 768]; 2],
+    /// Pawn-structure-keyed quiet history: [pawn_key & 255][piece*64+to].
+    pawn_hist: [[AtomicI16; 768]; 256],
 }
 
 impl SharedHist {
@@ -2421,10 +2423,16 @@ impl Searcher {
         let c1 = if prev1 != 0 { self.sh.cont[prev1][ci].load(Ordering::Relaxed) as i32 } else { 0 };
         let c2 = if prev2 != 0 { self.sh.cont[prev2][ci].load(Ordering::Relaxed) as i32 } else { 0 };
         let c4 = if prev4 != 0 { self.sh.cont[prev4][ci].load(Ordering::Relaxed) as i32 } else { 0 };
+        let pi = (pos.pawn_key as usize) & 255;
+        let ph = if on(P::UsePawnHist) { self.sh.pawn_hist[pi][ci].load(Ordering::Relaxed) as i32 } else { 0 };
         let ab = bonus.abs();
         *main_slot = (mv + bonus - mv * ab / 16384) as i16;
-        let h = (mv + cont_w(c1, tp(P::ContW1)) + cont_w(c2, tp(P::ContW2)) + cont_w(c4, tp(P::ContW4)))
-            .clamp(-32768, 32768);
+        let h = (mv
+            + cont_w(c1, tp(P::ContW1))
+            + cont_w(c2, tp(P::ContW2))
+            + cont_w(c4, tp(P::ContW4))
+            + if on(P::UsePawnHist) { cont_w(ph, tp(P::PawnHistW)) } else { 0 })
+        .clamp(-32768, 32768);
         let delta = bonus - h * ab / 32768;
         if prev1 != 0 {
             self.sh.cont[prev1][ci].store((c1 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
@@ -2434,6 +2442,9 @@ impl Searcher {
         }
         if prev4 != 0 {
             self.sh.cont[prev4][ci].store((c4 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
+        }
+        if on(P::UsePawnHist) {
+            self.sh.pawn_hist[pi][ci].store((ph + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
         }
     }
 
@@ -2502,6 +2513,14 @@ impl Searcher {
             + cont_w(self.sh.cont[prev[0]][ci].load(Ordering::Relaxed) as i32, tp(P::ContW1))
             + cont_w(self.sh.cont[prev[1]][ci].load(Ordering::Relaxed) as i32, tp(P::ContW2))
             + cont_w(self.sh.cont[prev[2]][ci].load(Ordering::Relaxed) as i32, tp(P::ContW4))
+            + if on(P::UsePawnHist) {
+                cont_w(
+                    self.sh.pawn_hist[(pos.pawn_key as usize) & 255][ci].load(Ordering::Relaxed) as i32,
+                    tp(P::PawnHistW),
+                )
+            } else {
+                0
+            }
     }
 
     #[inline]

@@ -99,6 +99,9 @@ params! {
     ContW1 = "ContW1", 8, 0, 16, 1;
     ContW2 = "ContW2", 7, 0, 16, 1;
     ContW4 = "ContW4", 3, 0, 16, 1;
+    // Quiet ordering: pawn-structure-keyed quiet history weighs in at
+    // PawnHistW/8 against main history's 8/8.
+    PawnHistW = "PawnHistW", 6, 0, 16, 1;
     // Capture ordering: capture history / CapOrdDiv joins the victim value x 16.
     CapOrdDiv = "CapOrdDiv", 12, 4, 64, 3;
     // In-check qsearch tries quiet evasions only while fewer than this many
@@ -342,6 +345,8 @@ params! {
     // Coupled residual gravity on continuation-history updates: main history
     // keeps its own gravity while cont1/2/4 use the combined quiet_history sum.
     UseContCoupledGrav = "UseContCoupledGrav", 1, 0, 1, 0;
+    // Pawn-structure-keyed quiet history coupled into quiet_history gravity.
+    UsePawnHist = "UsePawnHist", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
     // After an aspiration fail-high the root is searched one ply shallower
