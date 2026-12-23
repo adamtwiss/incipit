@@ -342,6 +342,8 @@ params! {
     // Coupled residual gravity on continuation-history updates: main history
     // keeps its own gravity while cont1/2/4 use the combined quiet_history sum.
     UseContCoupledGrav = "UseContCoupledGrav", 1, 0, 1, 0;
+    // Apply the same coupled gravity to the fail-low prior-move bonus.
+    UsePriorCoupledGrav = "UsePriorCoupledGrav", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
     // After an aspiration fail-high the root is searched one ply shallower

@@ -2340,17 +2340,39 @@ impl Searcher {
                 let prev3 = if ply >= 3 { self.stack[ply - 3].cont_idx } else { 0 };
                 let prev5 = if ply >= 5 { self.stack[ply - 5].cont_idx } else { 0 };
                 let pt = self.stack[ply - 1].threats;
-                upd(&mut self.hist[pos.stm ^ 1][th(pt, mfrom(pm), mto(pm))][mfrom(pm)][mto(pm)], bonus);
                 // Its continuation entries, as seen from the opponent's node: their
                 // previous moves were ours at ply-2, -3 (theirs) and -5.
-                if prev2 != 0 {
-                    upd_shared(&self.sh.cont[prev2][prev1], bonus);
-                }
-                if prev3 != 0 {
-                    upd_shared(&self.sh.cont[prev3][prev1], bonus);
-                }
-                if prev5 != 0 {
-                    upd_shared(&self.sh.cont[prev5][prev1], bonus);
+                if on(P::UsePriorCoupledGrav) {
+                    let main_slot = &mut self.hist[pos.stm ^ 1][th(pt, mfrom(pm), mto(pm))][mfrom(pm)][mto(pm)];
+                    let mv = *main_slot as i32;
+                    let c1 = if prev2 != 0 { self.sh.cont[prev2][prev1].load(Ordering::Relaxed) as i32 } else { 0 };
+                    let c2 = if prev3 != 0 { self.sh.cont[prev3][prev1].load(Ordering::Relaxed) as i32 } else { 0 };
+                    let c4 = if prev5 != 0 { self.sh.cont[prev5][prev1].load(Ordering::Relaxed) as i32 } else { 0 };
+                    let ab = bonus.abs();
+                    *main_slot = (mv + bonus - mv * ab / 16384) as i16;
+                    let h = (mv + cont_w(c1, tp(P::ContW1)) + cont_w(c2, tp(P::ContW2)) + cont_w(c4, tp(P::ContW4)))
+                        .clamp(-32768, 32768);
+                    let delta = bonus - h * ab / 32768;
+                    if prev2 != 0 {
+                        self.sh.cont[prev2][prev1].store((c1 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
+                    }
+                    if prev3 != 0 {
+                        self.sh.cont[prev3][prev1].store((c2 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
+                    }
+                    if prev5 != 0 {
+                        self.sh.cont[prev5][prev1].store((c4 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
+                    }
+                } else {
+                    upd(&mut self.hist[pos.stm ^ 1][th(pt, mfrom(pm), mto(pm))][mfrom(pm)][mto(pm)], bonus);
+                    if prev2 != 0 {
+                        upd_shared(&self.sh.cont[prev2][prev1], bonus);
+                    }
+                    if prev3 != 0 {
+                        upd_shared(&self.sh.cont[prev3][prev1], bonus);
+                    }
+                    if prev5 != 0 {
+                        upd_shared(&self.sh.cont[prev5][prev1], bonus);
+                    }
                 }
             }
         }
