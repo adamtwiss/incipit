@@ -2423,9 +2423,10 @@ impl Searcher {
         let c4 = if prev4 != 0 { self.sh.cont[prev4][ci].load(Ordering::Relaxed) as i32 } else { 0 };
         let ab = bonus.abs();
         *main_slot = (mv + bonus - mv * ab / 16384) as i16;
-        let h = (mv + cont_w(c1, tp(P::ContW1)) + cont_w(c2, tp(P::ContW2)) + cont_w(c4, tp(P::ContW4)))
-            .clamp(-32768, 32768);
-        let delta = bonus - h * ab / 32768;
+        let div = tp(P::ContGravDiv);
+        let h =
+            (mv + cont_w(c1, tp(P::ContW1)) + cont_w(c2, tp(P::ContW2)) + cont_w(c4, tp(P::ContW4))).clamp(-div, div);
+        let delta = bonus - h * ab / div;
         if prev1 != 0 {
             self.sh.cont[prev1][ci].store((c1 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
         }

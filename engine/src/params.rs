@@ -99,6 +99,9 @@ params! {
     ContW1 = "ContW1", 8, 0, 16, 1;
     ContW2 = "ContW2", 7, 0, 16, 1;
     ContW4 = "ContW4", 3, 0, 16, 1;
+    // Gravity divisor for coupled continuation-history updates (combined quiet
+    // history H is clamped to +-ContGravDiv and scaled by |bonus| / ContGravDiv).
+    ContGravDiv = "ContGravDiv", 16384, 8192, 49152, 2048;
     // Capture ordering: capture history / CapOrdDiv joins the victim value x 16.
     CapOrdDiv = "CapOrdDiv", 12, 4, 64, 3;
     // In-check qsearch tries quiet evasions only while fewer than this many
