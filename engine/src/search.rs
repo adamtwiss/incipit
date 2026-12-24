@@ -1995,14 +1995,23 @@ impl Searcher {
                     }
                     continue;
                 }
-                if scores[i] >= (1 << 28) && !pos.see_ge(list[i], tp(P::GoodCaptureSee), &see_vals()) {
-                    // A losing capture after all: it goes behind the quiets
-                    // (score_moves). The pick is undone so the list keeps
-                    // its generation order, and the pick runs again.
-                    list.as_mut_slice().swap(i, from);
-                    scores.as_mut_slice().swap(i, from);
-                    scores[from] -= 1 << 29;
-                    continue;
+                if scores[i] >= (1 << 28) {
+                    let good_bar = if on(P::UseCapSeeHist) {
+                        let cm = list[i];
+                        let ch = self.capt[pos.board[mfrom(cm)] as usize][mto(cm)][pos.captured_type(cm)] as i32;
+                        tp(P::GoodCaptureSee) - ch / tp(P::CapSeeDiv)
+                    } else {
+                        tp(P::GoodCaptureSee)
+                    };
+                    if !pos.see_ge(list[i], good_bar, &see_vals()) {
+                        // A losing capture after all: it goes behind the quiets
+                        // (score_moves). The pick is undone so the list keeps
+                        // its generation order, and the pick runs again.
+                        list.as_mut_slice().swap(i, from);
+                        scores.as_mut_slice().swap(i, from);
+                        scores[from] -= 1 << 29;
+                        continue;
+                    }
                 }
             }
             let m = list[i];
@@ -2080,16 +2089,20 @@ impl Searcher {
                         self.stats.see_quiet += 1;
                         continue;
                     }
-                } else if on(P::UseSeeNoisy)
-                    && depth <= tp(P::SeeNoisyDepth)
-                    // A good capture (ordered so by its SEE against
-                    // GoodCaptureSee) passes any bar at or below that
-                    // without another exchange evaluation.
-                    && (mscore < 0 || -tp(P::SeeNoisy) * depth > tp(P::GoodCaptureSee))
-                    && !pos.see_ge(m, -tp(P::SeeNoisy) * depth, &see_vals())
-                {
-                    self.stats.see_noisy += 1;
-                    continue;
+                } else if on(P::UseSeeNoisy) && depth <= tp(P::SeeNoisyDepth) {
+                    let noisy_bar = -tp(P::SeeNoisy) * depth;
+                    let good_bar = if on(P::UseCapSeeHist) && mscore >= 0 {
+                        let ch = self.capt[pos.board[mfrom(m)] as usize][mto(m)][pos.captured_type(m)] as i32;
+                        tp(P::GoodCaptureSee) - ch / tp(P::CapSeeDiv)
+                    } else {
+                        tp(P::GoodCaptureSee)
+                    };
+                    // A good capture (ordered so by its SEE against good_bar)
+                    // passes any bar at or below that without another exchange evaluation.
+                    if (mscore < 0 || noisy_bar > good_bar) && !pos.see_ge(m, noisy_bar, &see_vals()) {
+                        self.stats.see_noisy += 1;
+                        continue;
+                    }
                 }
             }
 

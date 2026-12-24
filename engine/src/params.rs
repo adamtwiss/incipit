@@ -68,6 +68,8 @@ params! {
     // the bar.
     SeeHistDiv = "SeeHistDiv", 82, 32, 512, 12;
     SeeNoisy = "SeeNoisy", 106, 10, 200, 10;
+    // Good-capture SEE boundary shift by capture history (self.capt / CapSeeDiv).
+    CapSeeDiv = "CapSeeDiv", 64, 16, 256, 12;
     LmrBaseX100 = "LmrBaseX100", 52, 30, 130, 5;
     LmrDivX100 = "LmrDivX100", 295, 150, 350, 10;
     LmrHistDiv = "LmrHistDiv", 12243, 3000, 16000, 650;
@@ -263,6 +265,8 @@ params! {
     UseSeeQuiet = "UseSeeQuiet", 1, 0, 1, 0;
     UseSeeHist = "UseSeeHist", 1, 0, 1, 0;
     UseSeeNoisy = "UseSeeNoisy", 1, 0, 1, 0;
+    // Shift GoodCaptureSee by -capt_hist / CapSeeDiv when classifying good vs losing captures.
+    UseCapSeeHist = "UseCapSeeHist", 1, 0, 1, 0;
     UseSe = "UseSe", 1, 0, 1, 0;
     UseSeDoubleExt = "UseSeDoubleExt", 1, 0, 1, 0;
     UseSeNegExt = "UseSeNegExt", 1, 0, 1, 0;
