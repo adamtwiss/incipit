@@ -339,6 +339,8 @@ params! {
     UseRfpMinMargin = "UseRfpMinMargin", 1, 0, 1, 0;
     // Extra history bonus depth at a beta cutoff whose eval was <= alpha.
     UseHistLowEval = "UseHistLowEval", 1, 0, 1, 0;
+    // Reward capture history on noisy TT beta cutoffs.
+    UseTtCaptBonus = "UseTtCaptBonus", 1, 0, 1, 0;
     // Coupled residual gravity on continuation-history updates: main history
     // keeps its own gravity while cont1/2/4 use the combined quiet_history sum.
     UseContCoupledGrav = "UseContCoupledGrav", 1, 0, 1, 0;

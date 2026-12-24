@@ -1549,15 +1549,24 @@ impl Searcher {
                     || (tt_bound == BOUND_LOWER && tt_score >= beta)
                     || (tt_bound == BOUND_UPPER && tt_score <= alpha))
             {
-                if tt_score >= beta && tt_move != 0 && !is_noisy(tt_move) {
-                    // reward quiet tt move causing cutoff
-                    let bonus = (tp(P::HistMul) * depth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
-                    let threats = pos.attacks_by(pos.stm ^ 1);
-                    upd(
-                        &mut self.hist[pos.stm][th(threats, mfrom(tt_move), mto(tt_move))][mfrom(tt_move)]
-                            [mto(tt_move)],
-                        bonus,
-                    );
+                if tt_score >= beta && tt_move != 0 {
+                    if !is_noisy(tt_move) {
+                        // reward quiet tt move causing cutoff
+                        let bonus = (tp(P::HistMul) * depth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
+                        let threats = pos.attacks_by(pos.stm ^ 1);
+                        upd(
+                            &mut self.hist[pos.stm][th(threats, mfrom(tt_move), mto(tt_move))][mfrom(tt_move)]
+                                [mto(tt_move)],
+                            bonus,
+                        );
+                    } else if on(P::UseTtCaptBonus) {
+                        let pc = pos.board[mfrom(tt_move)];
+                        if pc != NONE_PC && pc_color(pc) == pos.stm {
+                            let bonus = (tp(P::HistMul) * depth - tp(P::HistOff)).clamp(0, tp(P::HistMax));
+                            let ct = pos.captured_type(tt_move);
+                            upd(&mut self.capt[pc as usize][mto(tt_move)][ct], bonus);
+                        }
+                    }
                 }
                 self.stats.tt_cutoffs += 1;
                 return tt_score;
