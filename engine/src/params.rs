@@ -323,6 +323,8 @@ params! {
     // alpha - CevLmrMore.
     UseCevLmr = "UseCevLmr", 1, 0, 1, 0;
     UseCevLess2 = "UseCevLess2", 1, 0, 1, 0;
+    // Allow child-eval LMR to add +1 reduction when r == 0 and ce < alpha - CevLmrMore.
+    UseCevR0 = "UseCevR0", 1, 0, 1, 0;
     // In-search draws (repetition, fifty moves, insufficient material) score
     // +1 or -1 cp by node-count parity instead of exactly 0.
     UseDrawJitter = "UseDrawJitter", 1, 0, 1, 0;
