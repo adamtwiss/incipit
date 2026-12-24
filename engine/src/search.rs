@@ -2196,9 +2196,9 @@ impl Searcher {
                     }
                     // The child's static eval: near or above alpha the move may
                     // well beat it, far below it rarely does.
-                    if on(P::UseCevLmr) && r > 0 {
+                    if on(P::UseCevLmr) && (r > 0 || (on(P::UseCevR0) && r == 0)) {
                         if let Some(ce) = self.child_eval(pos, &child, m, ply, prev1) {
-                            if ce >= alpha - tp(P::CevLmrMargin) {
+                            if r > 0 && ce >= alpha - tp(P::CevLmrMargin) {
                                 r -= 1;
                                 // Well above alpha: likely to beat it, so close
                                 // to full depth.
