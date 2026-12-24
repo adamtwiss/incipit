@@ -97,16 +97,24 @@ const TYPE_I16: u8 = 2;
 const TYPE_I32: u8 = 3;
 const TYPE_F32: u8 = 4;
 
-/// Hidden-layer width the engine supports (one zmm / two ymm of i32 outputs).
-pub const L1_SIZE: usize = 16;
+/// Widest first hidden layer the engine supports (8, 16 or 32 neurons; arrays
+/// of this size hold any of them, the kernels use only the first L).
+pub const L1_SIZE: usize = 32;
 /// Most neurons in the optional second hidden layer.
 pub const L2_MAX: usize = 32;
 /// The second hidden layer runs in integers: its inputs (SCReLU and CReLU
 /// outputs, 0..1) become i16 at this scale, its weights i16 scaled per bucket
-/// so the largest is L2_QW. 2 * L1_SIZE inputs x L2_QA x L2_QW stays below
-/// 2^31, so the i32 sums can't overflow and are exact on every ISA.
+/// so the largest is `l2_qw(inputs)`: inputs x L2_QA x that stays below 2^31,
+/// so the i32 sums can't overflow and are exact on every ISA.
 const L2_QA: f32 = 4096.0;
 const L2_QW: f32 = 16383.0;
+
+/// The second layer's weight scale for `inputs` inputs: L2_QW (14 bits) up to
+/// 32 inputs, less beyond (8191 for 64, the dual 32-neuron layer), so
+/// inputs x L2_QA x weight is at most i32::MAX.
+fn l2_qw(inputs: usize) -> f32 {
+    L2_QW.min((i32::MAX as i64 / (inputs as i64 * L2_QA as i64)) as f32)
+}
 const OUTPUT_MATERIAL: u8 = 1;
 
 // Path chosen by build.rs (EVALFILE, or the net named in net.txt).
@@ -160,7 +168,7 @@ pub struct Network {
 /// outputs become u8 inputs (clamp(a, 0, QA)^2 >> shift, rounded), times int8 weights,
 /// then a float SCReLU and a float output layer, all per output bucket.
 struct Hidden {
-    n: usize, // neurons: 8 or 16 (b1 and w2 rows padded to L1_SIZE with zeros)
+    n: usize, // neurons: 8, 16 or 32 (b1 and w2 rows padded to L1_SIZE with zeros)
     shift: u32,
     in_scale: f32,           // QA^2 / 2^shift: one input unit in real terms
     w_scale: f32,            // int8 weight quantisation
@@ -632,10 +640,11 @@ fn load_layers(d: &[u8]) -> Result<Network, String> {
 
 /// One bucket's second-layer weights m [input][neuron] as Hidden::wq's i16
 /// pairs, scaled so the largest magnitude is L2_QW, and the factor that turns
-/// the integer sums (inputs at L2_QA) back into real terms.
-fn quantise_l2(m: &[[f32; L2_MAX]; 2 * L1_SIZE]) -> ([[i16; 2 * L2_MAX]; L1_SIZE], f32) {
+/// the integer sums (inputs at L2_QA) back into real terms. `inputs` is the
+/// layer's input count (rows of m past it are zero).
+fn quantise_l2(m: &[[f32; L2_MAX]; 2 * L1_SIZE], inputs: usize) -> ([[i16; 2 * L2_MAX]; L1_SIZE], f32) {
     let max = m.iter().flatten().fold(0f32, |a, &w| a.max(w.abs()));
-    let sw = if max > 0.0 { L2_QW / max } else { 1.0 };
+    let sw = if max > 0.0 { l2_qw(inputs) / max } else { 1.0 };
     let mut q = [[0i16; 2 * L2_MAX]; L1_SIZE];
     for (p, row) in q.iter_mut().enumerate() {
         for j in 0..L2_MAX {
@@ -686,9 +695,9 @@ fn load_hidden(
     // Flag bit 2: a pre-activation readout block ends the file.
     let lin = l1.5 & 4 != 0;
     let ln = l1.1;
-    if (l1.0, l1.2, l1.3, l1.4) != (inl, ACT_SCRELU, TYPE_I8, TYPE_F32) || (ln != 8 && ln != 16) {
+    if (l1.0, l1.2, l1.3, l1.4) != (inl, ACT_SCRELU, TYPE_I8, TYPE_F32) || (ln != 8 && ln != 16 && ln != 32) {
         return Err(format!(
-            "unsupported hidden layer {:?} (need {} -> 8 or 16 SCReLU, i8 weights, f32 biases)",
+            "unsupported hidden layer {:?} (need {} -> 8, 16 or 32 SCReLU, i8 weights, f32 biases)",
             l1, inl
         ));
     }
@@ -709,13 +718,17 @@ fn load_hidden(
     if skip && (n2 == 0 || mid.is_some_and(|m| m.0 != ln - 1)) {
         return Err("a linear-skip hidden layer needs a second hidden layer of its other neurons".into());
     }
-    if pw && ln != 16 {
-        return Err(format!("pairwise hidden nets need a 16-neuron first hidden layer, got {}", ln));
+    if pw && ln == 8 {
+        return Err("pairwise hidden nets need a 16- or 32-neuron first hidden layer, got 8".into());
     }
-    // The two-hidden-layer kernels exist for 16 -> 16 and 16 -> 32 only
-    // (evaluate dispatches on these).
-    if n2 > 0 && (ln != 16 || (n2 != 16 && n2 != 32)) {
+    // The two-hidden-layer kernels exist for 16 -> 16 and 16 -> 32, and with
+    // 32 neurons only for the pairwise dual 32 -> 32 net (pick_eval
+    // dispatches on these).
+    if n2 > 0 && (ln == 8 || (n2 != 16 && n2 != 32)) {
         return Err(format!("a second hidden layer needs 16 -> 16 or 16 -> 32 neurons, got {} -> {}", ln, n2));
+    }
+    if ln == 32 && !(pw && n2 == 32 && mid.is_some_and(|m| m.0 == 2 * ln)) {
+        return Err("a 32-neuron hidden layer is supported only pairwise, dual, with a 32-neuron second layer".into());
     }
     // Dual activation: the second hidden layer takes SCReLU then CReLU of the
     // first layer's outputs (2L inputs).
@@ -813,7 +826,7 @@ fn load_hidden(
                 mb[j] = bmf[b * n2 + j];
                 ow[j] = wof[b * n2 + j];
             }
-            let (q, k) = quantise_l2(&m);
+            let (q, k) = quantise_l2(&m, in2);
             wq.push(q);
             kq.push(k);
             bm.push(mb);
@@ -1931,6 +1944,7 @@ eval_entries! {
     eval_hidden_pw16x32, eval_hidden_pw16x32_x512: 16, 32, true, false;
     eval_hidden_pw16x16d, eval_hidden_pw16x16d_x512: 16, 16, true, true;
     eval_hidden_pw16x32d, eval_hidden_pw16x32d_x512: 16, 32, true, true;
+    eval_hidden_pw32x32d, eval_hidden_pw32x32d_x512: 32, 32, true, true;
     eval_hidden16x16, eval_hidden16x16_x512: 16, 16, false, false;
     eval_hidden16x32, eval_hidden16x32_x512: 16, 32, false, false;
 }
@@ -1971,6 +1985,8 @@ fn pick_eval(n: &Network) -> EvalFn {
     }
     match &n.l1 {
         None => sized!(eval_n_entry),
+        // The loader allows 32 neurons only in this shape.
+        Some(l1) if l1.n == 32 => pick!(eval_hidden_pw32x32d, eval_hidden_pw32x32d_x512),
         Some(l1) if l1.pw && l1.dual && l1.n2 == 32 => pick!(eval_hidden_pw16x32d, eval_hidden_pw16x32d_x512),
         Some(l1) if l1.pw && l1.dual => pick!(eval_hidden_pw16x16d, eval_hidden_pw16x16d_x512),
         Some(l1) if l1.pw && l1.n2 == 32 => pick!(eval_hidden_pw16x32, eval_hidden_pw16x32_x512),
@@ -2071,7 +2087,7 @@ unsafe fn hidden_float<const L: usize, const L2: usize, const DUAL: bool>(
             acc = _mm256_add_ps(acc, _mm256_mul_ps(v1[c], _mm256_loadu_ps(w2.as_ptr().add(8 * c))));
         }
     } else {
-        debug_assert!(L == 16); // the loader allows a second layer only after 16 neurons
+        debug_assert!(L >= 16); // the loader allows a second layer only after 16 or 32 neurons
         let (wq, bm, wo) = (&l1.wq[bucket], &l1.bm[bucket], &l1.wo[bucket]);
         // Second-layer inputs as i16 at L2_QA (cvtps rounds to nearest even):
         // SCReLU (L), then CReLU (L) when dual. packs_epi32 interleaves the two
@@ -2083,9 +2099,11 @@ unsafe fn hidden_float<const L: usize, const L2: usize, const DUAL: bool>(
             _mm256_permute4x64_epi64::<0b11_01_10_00>(x)
         };
         let mut q = [0i16; 2 * L1_SIZE];
-        _mm256_storeu_si256(q.as_mut_ptr() as *mut __m256i, pack(v1[0], v1[1]));
-        if DUAL {
-            _mm256_storeu_si256(q.as_mut_ptr().add(L) as *mut __m256i, pack(c1[0], c1[1]));
+        for c in 0..L / 16 {
+            _mm256_storeu_si256(q.as_mut_ptr().add(16 * c) as *mut __m256i, pack(v1[2 * c], v1[2 * c + 1]));
+            if DUAL {
+                _mm256_storeu_si256(q.as_mut_ptr().add(L + 16 * c) as *mut __m256i, pack(c1[2 * c], c1[2 * c + 1]));
+            }
         }
         // Two inputs per step: the pair broadcast to every i32 lane, times the
         // pair-interleaved weights, both products summed into each neuron.
@@ -2326,6 +2344,12 @@ unsafe fn l1_product16<const W: bool>(x: &[u8], nz: &[u16], count: usize, w: &[i
 #[inline(always)]
 unsafe fn l1_product8<const W: bool>(x: &[u8], nz: &[u16], count: usize, w: &[i8]) -> [i32; L1_SIZE] {
     l1_product_portable(x, nz, count, w, 8)
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline(always)]
+unsafe fn l1_product32<const W: bool>(x: &[u8], nz: &[u16], count: usize, w: &[i8]) -> [i32; L1_SIZE] {
+    l1_product_portable(x, nz, count, w, 32)
 }
 
 /// clamp(a, 0, qa)^2 >> shift, rounded to nearest, as u8 (load() checks it
@@ -2701,19 +2725,85 @@ unsafe fn l1_product16<const W: bool>(x: &[u8], nz: &[u16], count: usize, w: &[i
     z
 }
 
-/// The hidden-layer product for L (8 or 16) outputs; outputs past L are 0.
+/// AVX-512, 32 outputs: a group's 128-byte weight row is two registers; per
+/// listed group, one broadcast and two VNNI dpbusds. Two groups per step into
+/// separate accumulators (four chains).
+#[cfg(all(target_arch = "x86_64", avx512_intrinsics))]
+#[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
+#[inline]
+unsafe fn l1_product32_x512(x: &[u8], nz: &[u16], count: usize, w: &[i8]) -> [i32; L1_SIZE] {
+    use std::arch::x86_64::*;
+    let (xp, wp) = (x.as_ptr() as *const i32, w.as_ptr());
+    let mut a = [_mm512_setzero_si512(); 4];
+    let mut step = |k: usize, g: usize| {
+        let xb = _mm512_set1_epi32(xp.add(g).read_unaligned());
+        let w0 = _mm512_load_si512(wp.add(g * 128) as *const __m512i);
+        let w1 = _mm512_load_si512(wp.add(g * 128 + 64) as *const __m512i);
+        a[2 * k] = _mm512_dpbusd_epi32(a[2 * k], xb, w0);
+        a[2 * k + 1] = _mm512_dpbusd_epi32(a[2 * k + 1], xb, w1);
+    };
+    let mut i = 0;
+    while i + 1 < count {
+        step(0, *nz.get_unchecked(i) as usize);
+        step(1, *nz.get_unchecked(i + 1) as usize);
+        i += 2;
+    }
+    if i < count {
+        step(0, *nz.get_unchecked(i) as usize);
+    }
+    let mut z = [0i32; L1_SIZE];
+    _mm512_storeu_si512(z.as_mut_ptr() as *mut __m512i, _mm512_add_epi32(a[0], a[2]));
+    _mm512_storeu_si512(z.as_mut_ptr().add(16) as *mut __m512i, _mm512_add_epi32(a[1], a[3]));
+    z
+}
+
+/// AVX2, 32 outputs: four registers of 8 outputs per group.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn l1_product32<const W: bool>(x: &[u8], nz: &[u16], count: usize, w: &[i8]) -> [i32; L1_SIZE] {
+    use std::arch::x86_64::*;
+    let (xp, wp) = (x.as_ptr() as *const i32, w.as_ptr());
+    let mut a = [_mm256_setzero_si256(); 8];
+    let mut step = |k: usize, g: usize| {
+        let xb = _mm256_set1_epi32(xp.add(g).read_unaligned());
+        for j in 0..4 {
+            let wv = _mm256_load_si256(wp.add(g * 128 + 32 * j) as *const __m256i);
+            a[4 * k + j] = dpbusd256(a[4 * k + j], xb, wv);
+        }
+    };
+    let mut i = 0;
+    while i + 1 < count {
+        step(0, *nz.get_unchecked(i) as usize);
+        step(1, *nz.get_unchecked(i + 1) as usize);
+        i += 2;
+    }
+    if i < count {
+        step(0, *nz.get_unchecked(i) as usize);
+    }
+    let mut z = [0i32; L1_SIZE];
+    for j in 0..4 {
+        _mm256_storeu_si256(z.as_mut_ptr().add(8 * j) as *mut __m256i, _mm256_add_epi32(a[j], a[4 + j]));
+    }
+    z
+}
+
+/// The hidden-layer product for L (8, 16 or 32) outputs; outputs past L are 0.
 /// W picks the wide kernels (see `wide`): separate functions on x86-64, the
 /// sdot form of the NEON ones on aarch64 (elsewhere W is unused).
 #[inline(always)]
 unsafe fn l1_product<const L: usize, const W: bool>(x: &[u8], nz: &[u16], count: usize, w: &[i8]) -> [i32; L1_SIZE] {
     #[cfg(all(target_arch = "x86_64", avx512_intrinsics))]
     if W {
-        return if L == 8 { l1_product8_x512(x, nz, count, w) } else { l1_product16_x512(x, nz, count, w) };
+        return match L {
+            8 => l1_product8_x512(x, nz, count, w),
+            32 => l1_product32_x512(x, nz, count, w),
+            _ => l1_product16_x512(x, nz, count, w),
+        };
     }
-    if L == 8 {
-        l1_product8::<W>(x, nz, count, w)
-    } else {
-        l1_product16::<W>(x, nz, count, w)
+    match L {
+        8 => l1_product8::<W>(x, nz, count, w),
+        32 => l1_product32::<W>(x, nz, count, w),
+        _ => l1_product16::<W>(x, nz, count, w),
     }
 }
 
@@ -3019,7 +3109,10 @@ fn check_kernels<const W: bool>(a: &[i16], h: usize, x2: &[u8], w: &[i8], xs: &[
         }
     }
     for x in [x2, xs] {
-        if l1_matmul::<16, W>(x, w) != l1_matmul_scalar(x, w, 16) {
+        if l1_matmul::<32, W>(x, w) != l1_matmul_scalar(x, w, 32) {
+            bad += 1;
+        }
+        if l1_matmul::<16, W>(x, &w[..16 * 2 * h]) != l1_matmul_scalar(x, &w[..16 * 2 * h], 16) {
             bad += 1;
         }
         if l1_matmul::<8, W>(x, &w[..8 * 2 * h]) != l1_matmul_scalar(x, &w[..8 * 2 * h], 8) {
@@ -3062,7 +3155,8 @@ pub fn l1check(trials: usize) -> usize {
     // above 1, so every clamp region is used.
     let mut rf = || ((rnd() % 2001) as f32 - 1000.0) / 1000.0;
     for _ in 0..trials {
-        let (wq, kq) = quantise_l2(&std::array::from_fn(|_| std::array::from_fn(|_| rf())));
+        // 64 inputs: the dual 32-neuron layer's weight scale (the bound for every shape).
+        let (wq, kq) = quantise_l2(&std::array::from_fn(|_| std::array::from_fn(|_| rf())), 2 * L1_SIZE);
         let l1 = Hidden {
             n: L1_SIZE,
             shift: 9,
@@ -3107,6 +3201,10 @@ pub fn l1check(trials: usize) -> usize {
                 (
                     hidden_float::<16, 32, true>(&l1, &z, k, 0, 0),
                     hidden_float_portable::<16, 32, true>(&l1, &z, k, 0, 0),
+                ),
+                (
+                    hidden_float::<32, 32, true>(&l1, &z, k, 0, 0),
+                    hidden_float_portable::<32, 32, true>(&l1, &z, k, 0, 0),
                 ),
             ]
         };
@@ -3490,6 +3588,35 @@ unsafe fn l1_product16<const W: bool>(x: &[u8], nz: &[u16], count: usize, w: &[i
     let mut z = [0i32; L1_SIZE];
     for j in 0..4 {
         vst1q_s32(z.as_mut_ptr().add(4 * j), vaddq_s32(a[j], a[4 + j]));
+    }
+    z
+}
+
+/// NEON, 32 outputs: a group's 128-byte weight row is eight vectors of 4
+/// outputs; one group per step (eight chains).
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn l1_product32<const W: bool>(x: &[u8], nz: &[u16], count: usize, w: &[i8]) -> [i32; L1_SIZE] {
+    use std::arch::aarch64::*;
+    let (xp, wp) = (x.as_ptr() as *const i32, w.as_ptr());
+    let mut a = [vdupq_n_s32(0); 8];
+    for &g in nz.get_unchecked(..count) {
+        let g = g as usize;
+        let xb = vreinterpretq_s8_s32(vdupq_n_s32(xp.add(g).read_unaligned()));
+        let lo = vld1q_s8_x4(wp.add(g * 128));
+        let hi = vld1q_s8_x4(wp.add(g * 128 + 64));
+        a[0] = dot4::<W>(a[0], xb, lo.0);
+        a[1] = dot4::<W>(a[1], xb, lo.1);
+        a[2] = dot4::<W>(a[2], xb, lo.2);
+        a[3] = dot4::<W>(a[3], xb, lo.3);
+        a[4] = dot4::<W>(a[4], xb, hi.0);
+        a[5] = dot4::<W>(a[5], xb, hi.1);
+        a[6] = dot4::<W>(a[6], xb, hi.2);
+        a[7] = dot4::<W>(a[7], xb, hi.3);
+    }
+    let mut z = [0i32; L1_SIZE];
+    for j in 0..8 {
+        vst1q_s32(z.as_mut_ptr().add(4 * j), a[j]);
     }
     z
 }
