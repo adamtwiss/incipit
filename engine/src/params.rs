@@ -62,7 +62,7 @@ params! {
     // score, four tables of +-16384) over this is added to the margin, so a
     // well-scored quiet survives a margin a badly scored one does not.
     FutHistDiv = "FutHistDiv", 68, 32, 512, 12;
-    HistPrune = "HistPrune", 3833, 500, 5000, 225;
+    HistPrune = "HistPrune", 3731, 500, 5000, 225;
     SeeQuiet = "SeeQuiet", 9, 0, 80, 4;
     // Quiet SEE bar by history: the history sum over this is subtracted from
     // the bar.
@@ -72,11 +72,11 @@ params! {
     CapSeeDiv = "CapSeeDiv", 64, 16, 256, 12;
     LmrBaseX100 = "LmrBaseX100", 52, 30, 130, 5;
     LmrDivX100 = "LmrDivX100", 295, 150, 350, 10;
-    LmrHistDiv = "LmrHistDiv", 12243, 3000, 16000, 650;
+    LmrHistDiv = "LmrHistDiv", 12018, 3000, 16000, 650;
     AspDelta = "AspDelta", 12, 3, 40, 2;
-    HistMul = "HistMul", 800, 100, 1200, 40;
-    HistOff = "HistOff", 15, 0, 500, 25;
-    HistMax = "HistMax", 2842, 1000, 4000, 150;
+    HistMul = "HistMul", 795, 100, 1200, 40;
+    HistOff = "HistOff", 17, 0, 500, 25;
+    HistMax = "HistMax", 2841, 1000, 4000, 150;
     // Ordering bonus for a quiet move giving direct check, on the history
     // scale (HistMax is one saturated table): a check comes ahead of quiets
     // with ordinary history and behind ones every table rates highly.
@@ -91,10 +91,10 @@ params! {
     GainHpMul = "GainHpMul", 29, 0, 256, 8;
     // Bonus for the opponent's previous quiet move when this node fails low (it refuted
     // every reply): PriorBonusPct% of the cutoff bonus at this depth; 0 disables it.
-    PriorBonusPct = "PriorBonusPct", 53, 0, 150, 8;
+    PriorBonusPct = "PriorBonusPct", 52, 0, 150, 8;
     // A cutoff beating beta by more than this (cp) earns the history bonus of
     // one ply deeper.
-    HistBonusMargin = "HistBonusMargin", 48, 0, 300, 15;
+    HistBonusMargin = "HistBonusMargin", 42, 0, 300, 15;
     // Quiet ordering: the continuation histories (previous move, ours two plies
     // back, and four plies back) weigh in at ContW/8 against the main
     // history's 8/8 (8, 8, 4: the old 1, 1, 1/2).
