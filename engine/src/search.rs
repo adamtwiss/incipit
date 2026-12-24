@@ -2239,6 +2239,10 @@ impl Searcher {
                     let deeper = on(P::UseLmrDeeper) && score > best_score + tp(P::LmrDeeper);
                     let d = new_depth + deeper as i32;
                     score = -self.negamax(&child, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+                    if on(P::UseLmrResHist) && quiet && !self.stopped && score <= alpha {
+                        let b = (tp(P::HistMul) * d - tp(P::HistOff)).clamp(0, tp(P::HistMax));
+                        self.update_quiet(pos, m, -(b / 4), prev1, prev2, prev4, threats);
+                    }
                 }
                 if pv_node && score > alpha && score < beta {
                     // The null window already showed the move beats alpha at
