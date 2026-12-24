@@ -121,6 +121,9 @@ params! {
     // LMR by the best score so far at an expected all-node: one ply more
     // when it equals alpha, one less when it is more than BsaLess (cp) below.
     BsaLess = "BsaLess", 63, 0, 400, 20;
+    // Cancel the !improving LMR penalty when the opponent's last move improved
+    // their static eval by more than this (cp).
+    LmrOppImpThresh = "LmrOppImpThresh", 80, 0, 300, 15;
     // RFP margin by the parent's move index: RfpMargin plus RfpPidx times
     // 2, 1, 0, -1, -2 for index 1, 2-3, 4-7, 8-15, 16+.
     RfpPidx = "RfpPidx", 8, 0, 24, 2;
@@ -344,6 +347,9 @@ params! {
     UseContCoupledGrav = "UseContCoupledGrav", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Skip the !improving LMR penalty when the opponent's last move improved
+    // their static eval by more than LmrOppImpThresh.
+    UseLmrOppImpLess = "UseLmrOppImpLess", 1, 0, 1, 0;
     // After an aspiration fail-high the root is searched one ply shallower
     // per fail-high in a row (at most AspFhMax plies), back at full depth
     // after a fail-low: the fail-high already names the move, and the
