@@ -2425,7 +2425,7 @@ impl Searcher {
         *main_slot = (mv + bonus - mv * ab / 16384) as i16;
         let h = (mv + cont_w(c1, tp(P::ContW1)) + cont_w(c2, tp(P::ContW2)) + cont_w(c4, tp(P::ContW4)))
             .clamp(-32768, 32768);
-        let delta = bonus - h * ab / 32768;
+        let delta = if on(P::UseContGravAsym) && bonus < 0 { bonus - h * ab / 24576 } else { bonus - h * ab / 32768 };
         if prev1 != 0 {
             self.sh.cont[prev1][ci].store((c1 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
         }
