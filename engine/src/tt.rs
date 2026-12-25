@@ -114,6 +114,7 @@ struct Table {
     layout: std::alloc::Layout,
     buckets: *mut Bucket,
     len: usize,
+    collapsed: bool,
 }
 
 // The allocation is owned exclusively, like a Box<[Bucket]>.
@@ -132,25 +133,52 @@ impl Table {
         }
         // SAFETY: the extra `align` bytes leave room for the offset.
         let buckets = unsafe { base.add(base.align_offset(align)) } as *mut Bucket;
+        let table = Table { base, layout, buckets, len, collapsed: false };
         // Ask for transparent huge pages on the 2 MB-aligned interior (THP is
         // usually in `madvise` mode): probes hit random lines all over the
         // table, so 4 KB pages cost a TLB miss on most of them.
+        table.advise_hugepage();
+        Some(table)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn thp_range(&self) -> Option<(*mut u8, usize)> {
+        const HUGE: usize = 2 << 20;
+        let lo = self.buckets as usize;
+        let hi = lo + self.len * std::mem::size_of::<Bucket>();
+        let start = lo.next_multiple_of(HUGE);
+        let end = hi / HUGE * HUGE;
+        (end > start).then_some((start as *mut u8, end - start))
+    }
+
+    fn advise_hugepage(&self) {
         #[cfg(target_os = "linux")]
-        {
+        if let Some((start, len)) = self.thp_range() {
             extern "C" {
                 fn madvise(addr: *mut u8, len: usize, advice: i32) -> i32;
             }
             const MADV_HUGEPAGE: i32 = 14;
-            const HUGE: usize = 2 << 20;
-            let start = (base as usize).next_multiple_of(HUGE);
-            let end = (base as usize + layout.size()) / HUGE * HUGE;
-            if end > start {
-                // SAFETY: [start, end) lies inside this allocation; a failed
-                // call only leaves the default page size.
-                unsafe { madvise(start as *mut u8, end - start, MADV_HUGEPAGE) };
-            }
+            // SAFETY: [start, start + len) lies inside this allocation; a failed
+            // call only leaves the default page size.
+            unsafe { madvise(start, len, MADV_HUGEPAGE) };
         }
-        Some(Table { base, layout, buckets, len })
+    }
+
+    /// Synchronously collapses populated 4 KB pages in the 2 MB-aligned
+    /// interior into transparent hugepages (Linux 6.1+, best effort). Called
+    /// once per allocation after the first `clear` populates pages, avoiding
+    /// per-game kernel lock contention on high-core hosts; older kernels
+    /// return EINVAL.
+    fn collapse_hugepages(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some((start, len)) = self.thp_range() {
+            extern "C" {
+                fn madvise(addr: *mut u8, len: usize, advice: i32) -> i32;
+            }
+            const MADV_COLLAPSE: i32 = 25;
+            // SAFETY: advice only, on a mapping of ours; it doesn't change contents.
+            unsafe { madvise(start, len, MADV_COLLAPSE) };
+        }
     }
 }
 
@@ -198,6 +226,10 @@ impl TT {
     pub fn clear(&mut self) {
         // SAFETY: all-zero buckets are valid (and empty).
         unsafe { std::ptr::write_bytes(self.table.as_mut_ptr(), 0, self.table.len()) };
+        if !self.table.collapsed {
+            self.table.collapse_hugepages();
+            self.table.collapsed = true;
+        }
         *self.gen.get_mut() = 0;
     }
     /// Starts a new search: entries written before it age by one.
