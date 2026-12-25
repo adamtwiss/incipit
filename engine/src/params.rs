@@ -42,7 +42,7 @@ params! {
     RfpMargin = "RfpMargin", 61, 30, 150, 6;
     // RFP margin taken off at an improving node (cp), sized separately from
     // the per-depth margin RfpMargin.
-    RfpImp = "RfpImp", 51, 0, 150, 6;
+    RfpImp = "RfpImp", 56, 0, 150, 6;
     // Floor on the net RFP margin (cp) after improving and uncertainty terms.
     RfpMinMargin = "RfpMinMargin", 15, 0, 80, 4;
     // Extra RFP margin (cp) when the opponent's last move improved their
@@ -50,13 +50,13 @@ params! {
     RfpOppImp = "RfpOppImp", 20, 0, 100, 5;
     // An RFP cut returns this percentage of the way from beta to the eval
     // (50: the midpoint).
-    RfpBlendPct = "RfpBlendPct", 42, 0, 100, 5;
+    RfpBlendPct = "RfpBlendPct", 40, 0, 100, 5;
     // Razoring at any depth: eval + RazorBase + RazorMul * depth^2 <= alpha.
-    RazorBase = "RazorBase", 324, 100, 800, 35;
+    RazorBase = "RazorBase", 309, 100, 800, 35;
     RazorMul = "RazorMul", 88, 20, 200, 9;
     NmpEvalDiv = "NmpEvalDiv", 132, 60, 400, 15;
     ProbcutMargin = "ProbcutMargin", 284, 100, 350, 13;
-    FutBase = "FutBase", 56, 30, 250, 11;
+    FutBase = "FutBase", 62, 30, 250, 11;
     FutMul = "FutMul", 55, 10, 200, 8;
     // Futility margin by quiet history: a quiet's history sum (the ordering
     // score, four tables of +-16384) over this is added to the margin, so a
@@ -72,23 +72,23 @@ params! {
     CapSeeDiv = "CapSeeDiv", 64, 16, 256, 12;
     LmrBaseX100 = "LmrBaseX100", 52, 30, 130, 5;
     LmrDivX100 = "LmrDivX100", 295, 150, 350, 10;
-    LmrHistDiv = "LmrHistDiv", 12243, 3000, 16000, 650;
+    LmrHistDiv = "LmrHistDiv", 12337, 3000, 16000, 650;
     AspDelta = "AspDelta", 12, 3, 40, 2;
-    HistMul = "HistMul", 800, 100, 1200, 40;
-    HistOff = "HistOff", 15, 0, 500, 25;
+    HistMul = "HistMul", 799, 100, 1200, 40;
+    HistOff = "HistOff", 1, 0, 500, 25;
     HistMax = "HistMax", 2842, 1000, 4000, 150;
     // Ordering bonus for a quiet move giving direct check, on the history
     // scale (HistMax is one saturated table): a check comes ahead of quiets
     // with ordinary history and behind ones every table rates highly.
-    CheckBonus = "CheckBonus", 8446, 0, 16384, 256;
+    CheckBonus = "CheckBonus", 8675, 0, 16384, 256;
     // Quiet ordering: the move's learned eval gain (cp, see `gain_learn`)
     // times this joins the history score.
-    GainOrdMul = "GainOrdMul", 29, 0, 256, 8;
+    GainOrdMul = "GainOrdMul", 25, 0, 256, 8;
     // History pruning counts a quiet's learned gain relative to GainHpMid
     // (cp, about the median quiet gain), times GainHpMul: the number of
     // pruned moves stays about the same and gain only shifts which ones.
     GainHpMid = "GainHpMid", -177, -300, 100, 15;
-    GainHpMul = "GainHpMul", 29, 0, 256, 8;
+    GainHpMul = "GainHpMul", 27, 0, 256, 8;
     // Bonus for the opponent's previous quiet move when this node fails low (it refuted
     // every reply): PriorBonusPct% of the cutoff bonus at this depth; 0 disables it.
     PriorBonusPct = "PriorBonusPct", 53, 0, 150, 8;
@@ -111,8 +111,8 @@ params! {
     SeDouble = "SeDouble", 14, 5, 50, 2;
     // A reduced search that beats the best score so far by more than LmrDeeper is
     // re-searched one ply deeper than the full depth.
-    LmrDeeper = "LmrDeeper", 84, 10, 200, 10;
-    CevLmrMargin = "CevLmrMargin", 16, -100, 200, 10;
+    LmrDeeper = "LmrDeeper", 93, 10, 200, 10;
+    CevLmrMargin = "CevLmrMargin", 19, -100, 200, 10;
     CevLmrMore = "CevLmrMore", 69, 20, 400, 15;
     // A second ply less where the child eval is at least alpha + CevLess2
     // (UseCevLess2).
@@ -154,7 +154,7 @@ params! {
     // is capped at NmpEvalCap plies; the eval must clear beta by NmpEvalMin
     // (0: any eval at or above beta).
     NmpEvalCap = "NmpEvalCap", 4, 0, 6, 1;
-    NmpEvalMin = "NmpEvalMin", 11, 0, 100, 5;
+    NmpEvalMin = "NmpEvalMin", 15, 0, 100, 5;
     SeMul = "SeMul", 41, 8, 64, 2;
     CapLmrDiv = "CapLmrDiv", 5335, 1000, 16000, 700;
     TmSoftDiv = "TmSoftDiv", 28, 12, 40, 1;
@@ -191,7 +191,7 @@ params! {
     NmpDepth = "NmpDepth", 1, 1, 6, 1;
     // Verify a null-move cutoff with a reduced real search from this depth on
     // (null move stays off at that ply).
-    NmpVerifyDepth = "NmpVerifyDepth", 14, 6, 30, 2;
+    NmpVerifyDepth = "NmpVerifyDepth", 15, 6, 30, 2;
     ProbcutDepth = "ProbcutDepth", 4, 3, 8, 1;
     // A TT entry at least depth - ProbcutTtDepth deep whose score can't reach
     // the ProbCut beta skips ProbCut.
@@ -223,7 +223,7 @@ params! {
     // CorrNonPawnWeight * (white + black non-pawn entries) + the continuation
     // terms below) / 128.
     CorrPawnWeight = "CorrPawnWeight", 91, 0, 256, 13;
-    CorrNonPawnWeight = "CorrNonPawnWeight", 163, 0, 256, 13;
+    CorrNonPawnWeight = "CorrNonPawnWeight", 156, 0, 256, 13;
     // Update: an entry moves toward the search's eval error (clamped to
     // +-CorrDiffClamp cp) by min(depth + 1, CorrUpdateCap) / 256; entries are
     // kept within +-CorrLimit cp.
