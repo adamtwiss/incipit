@@ -150,6 +150,9 @@ params! {
     // (LmpBase + depth^2) / (2 - improving)).
     LmpQuadPct = "LmpQuadPct", 107, 40, 200, 8;
     LmpNonImpPct = "LmpNonImpPct", 42, 25, 100, 4;
+    // Skip !improving LMP halving when opponent's last move improved their
+    // static eval by more than this (cp).
+    LmpOppImpThresh = "LmpOppImpThresh", 80, 0, 300, 15;
     // Null move: the eval term of the reduction, (eval - beta) / NmpEvalDiv,
     // is capped at NmpEvalCap plies; the eval must clear beta by NmpEvalMin
     // (0: any eval at or above beta).
@@ -348,6 +351,8 @@ params! {
     UseContCoupledGrav = "UseContCoupledGrav", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Skip !improving LMP halving when opponent's last move improved static eval > LmpOppImpThresh.
+    UseLmpOppImp = "UseLmpOppImp", 1, 0, 1, 0;
     // After an aspiration fail-high the root is searched one ply shallower
     // per fail-high in a row (at most AspFhMax plies), back at full depth
     // after a fail-low: the fail-high already names the move, and the
