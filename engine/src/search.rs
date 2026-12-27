@@ -2718,8 +2718,16 @@ impl Searcher {
             pick(list.as_mut_slice(), scores.as_mut_slice(), i, n);
             let m = list[i];
             if !in_check {
-                if on(P::UseQsSee) && !pos.see_ge(m, -tp(P::QsSeeMargin), &see_vals()) {
-                    continue;
+                if on(P::UseQsSee) {
+                    let qs_bar = if on(P::UseQsSeeHist) {
+                        let ch = self.capt[pos.board[mfrom(m)] as usize][mto(m)][pos.captured_type(m)] as i32;
+                        (-tp(P::QsSeeMargin) - ch / tp(P::QsCapSeeDiv)).min(0)
+                    } else {
+                        -tp(P::QsSeeMargin)
+                    };
+                    if !pos.see_ge(m, qs_bar, &see_vals()) {
+                        continue;
+                    }
                 }
             } else if on(P::UseQsEvasionLimit)
                 && legal > 0
