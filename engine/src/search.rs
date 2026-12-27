@@ -2090,9 +2090,18 @@ impl Searcher {
                         continue;
                     }
                 } else if on(P::UseSeeNoisy) && depth <= tp(P::SeeNoisyDepth) {
-                    let noisy_bar = -tp(P::SeeNoisy) * depth;
+                    let need_ch = on(P::UseSeeNoisyHist) || (on(P::UseCapSeeHist) && mscore >= 0);
+                    let ch = if need_ch {
+                        self.capt[pos.board[mfrom(m)] as usize][mto(m)][pos.captured_type(m)] as i32
+                    } else {
+                        0
+                    };
+                    let noisy_bar = if on(P::UseSeeNoisyHist) {
+                        (-tp(P::SeeNoisy) * depth - ch / tp(P::CapNoisySeeDiv)).min(0)
+                    } else {
+                        -tp(P::SeeNoisy) * depth
+                    };
                     let good_bar = if on(P::UseCapSeeHist) && mscore >= 0 {
-                        let ch = self.capt[pos.board[mfrom(m)] as usize][mto(m)][pos.captured_type(m)] as i32;
                         tp(P::GoodCaptureSee) - ch / tp(P::CapSeeDiv)
                     } else {
                         tp(P::GoodCaptureSee)
