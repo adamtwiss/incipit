@@ -348,6 +348,8 @@ params! {
     UseContCoupledGrav = "UseContCoupledGrav", 1, 0, 1, 0;
     // Extra RFP margin when the opponent's last move improved their static eval.
     UseRfpOppImp = "UseRfpOppImp", 1, 0, 1, 0;
+    // Default `improving` to true when no ply-2 or ply-4 static eval exists (ply 0/1 and check chains).
+    UseImpFallback = "UseImpFallback", 1, 0, 1, 0;
     // After an aspiration fail-high the root is searched one ply shallower
     // per fail-high in a row (at most AspFhMax plies), back at full depth
     // after a fail-low: the fail-high already names the move, and the

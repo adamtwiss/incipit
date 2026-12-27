@@ -1652,7 +1652,7 @@ impl Searcher {
             } else if ply >= 4 && self.stack[ply - 4].static_eval != -INF {
                 static_eval > self.stack[ply - 4].static_eval
             } else {
-                false
+                on(P::UseImpFallback)
             };
         let opp_improving = !in_check
             && ply >= 1
