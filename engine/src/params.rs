@@ -131,6 +131,8 @@ params! {
     // correction is large and slightly less where it is small.
     UncRfpMid = "UncRfpMid", 26, 0, 80, 5;
     UncRfpMul = "UncRfpMul", 8, 0, 32, 2;
+    // Quiet futility margin shift by eval correction magnitude (same mid/cap as UncRfp).
+    UncFutMul = "UncFutMul", 12, 0, 32, 2;
     // Horizon extension: a stand-pat cut at the main search's horizon less
     // than HxMargin (cp) above beta, with an eval correction of HxCorr or
     // more either way, is searched at depth 1 instead. Round values: any
@@ -329,6 +331,7 @@ params! {
     UseBsaLmr = "UseBsaLmr", 1, 0, 1, 0;
     UseRfpPidx = "UseRfpPidx", 0, 0, 1, 0;
     UseUncRfp = "UseUncRfp", 1, 0, 1, 0;
+    UseUncFut = "UseUncFut", 1, 0, 1, 0;
     UseCorrUndamped = "UseCorrUndamped", 1, 0, 1, 0;
     UseHorizonExt = "UseHorizonExt", 1, 0, 1, 0;
     // No null-move pruning at a node whose beta is a draw score (0, or +-1

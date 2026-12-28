@@ -1913,6 +1913,8 @@ impl Searcher {
         let mut skip_quiets = false;
         let orig_alpha = alpha;
         let tt_capture = tt_move != 0 && is_noisy(tt_move);
+        let fut_unc =
+            if on(P::UseUncFut) { (eval_corr.abs().min(120) - tp(P::UncRfpMid)) * tp(P::UncFutMul) / 16 } else { 0 };
         let lmp_limit = if tp(P::LmpQuadPct) == 100 && tp(P::LmpNonImpPct) == 50 {
             (tp(P::LmpBase) + depth * depth) / (2 - improving as i32)
         } else {
@@ -2058,6 +2060,7 @@ impl Searcher {
                         && static_eval
                             + tp(P::FutBase)
                             + tp(P::FutMul) * lmr_d
+                            + fut_unc
                             + if on(P::UseFutHist) { hist_score / tp(P::FutHistDiv) } else { 0 }
                             <= alpha
                     {
