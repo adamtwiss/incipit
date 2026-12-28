@@ -120,6 +120,8 @@ params! {
     // Qsearch skips a capture only if SEE says it loses more than this (cp),
     // so near-equal trades (a bishop for a knight at the SEE values) are tried.
     QsSeeMargin = "QsSeeMargin", 46, 0, 200, 10;
+    // Qsearch capture-SEE margin shift by capture history (self.capt / QsCapSeeDiv).
+    QsCapSeeDiv = "QsCapSeeDiv", 64, 16, 256, 12;
     // LMR by the best score so far at an expected all-node: one ply more
     // when it equals alpha, one less when it is more than BsaLess (cp) below.
     BsaLess = "BsaLess", 63, 0, 400, 20;
@@ -277,6 +279,8 @@ params! {
     UseTtPv = "UseTtPv", 1, 0, 1, 0;
     UseTtPvKeep = "UseTtPvKeep", 1, 0, 1, 0;
     UseQsSee = "UseQsSee", 1, 0, 1, 0;
+    // Shift qsearch SEE pruning threshold by -capt_hist / QsCapSeeDiv (capped at 0).
+    UseQsSeeHist = "UseQsSeeHist", 1, 0, 1, 0;
     // SEE leaves pieces pinned to their king out of the exchange while
     // the pinner stands.
     UsePinSee = "UsePinSee", 1, 0, 1, 0;
