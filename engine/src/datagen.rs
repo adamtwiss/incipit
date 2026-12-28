@@ -480,3 +480,155 @@ mod tests {
         }
     }
 }
+
+/// Positions from inside search (`incipit isample <threads> <prefix> <nodes> <seconds> <per_million> [seed]`).
+/// Self-play games as in `run` (8-9 random plies, `nodes` per move); each
+/// fresh evaluation below the root of a game search is sampled with
+/// probability per_million / 10^6. Each sample is then searched on its own
+/// (a second searcher, cleared per game, `nodes` per search) and kept if the
+/// best move is quiet and the score not a mate: one line per position in
+/// `{prefix}_{thread}.txt`: FEN, white-relative score, best move (UCI), the
+/// game search's static eval (side to move) and the sample's ply in that
+/// search, tab-separated. No game results: labels get a WDL later.
+pub fn isample(threads: usize, prefix: &str, nodes: u64, seconds: u64, per_million: u64, seed: u64) {
+    let kept = Arc::new(AtomicU64::new(0));
+    let sampled = Arc::new(AtomicU64::new(0));
+    let start = Instant::now();
+    let mut hs = Vec::new();
+    for t in 0..threads {
+        let prefix = prefix.to_string();
+        let (kept, sampled) = (kept.clone(), sampled.clone());
+        hs.push(std::thread::spawn(move || {
+            let base = if seed != 0 {
+                seed
+            } else {
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64
+            };
+            let mut rng = Rng(mix(base ^ (t as u64 + 1).wrapping_mul(0x9E3779B97F4A7C15)) | 1);
+            let path = format!("{}_{}.txt", prefix, t);
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap_or_else(|e| {
+                eprintln!("{}: {}", path, e);
+                std::process::exit(1)
+            });
+            let mut f = std::io::BufWriter::new(file);
+            let mut s = Searcher::new(8, Arc::new(AtomicBool::new(false)));
+            s.silent = true;
+            let mut sc = Searcher::new(8, Arc::new(AtomicBool::new(false)));
+            sc.silent = true;
+            let thresh = ((per_million as u128 * (1u128 << 64)) / 1_000_000).min(u64::MAX as u128) as u64;
+            s.sampler = Some(Box::new(crate::search::Sampler { state: rng.next(), thresh, out: Vec::new() }));
+            let lim = Limits { soft_ms: None, hard_ms: None, depth: 64, nodes: Some(nodes) };
+            let mut games = 0u64;
+            while start.elapsed().as_secs() < seconds {
+                let mut pos = Position::from_fen(START_FEN).unwrap();
+                let mut hist: Vec<u64> = Vec::new();
+                let nrand = 8 + (rng.next() % 2) as usize;
+                let mut ok = true;
+                for _ in 0..nrand {
+                    let mv = legal_moves(&pos);
+                    if mv.is_empty() {
+                        ok = false;
+                        break;
+                    }
+                    let m = mv[(rng.next() % mv.len() as u64) as usize];
+                    hist.push(pos.hash);
+                    pos.make_move(m);
+                }
+                if !ok || legal_moves(&pos).is_empty() {
+                    continue;
+                }
+                s.clear();
+                sc.clear();
+                s.hash_hist = hist.clone();
+                let (_, v) = s.search(&pos, &lim);
+                if v.abs() > 500 {
+                    continue;
+                }
+                s.sampler.as_mut().unwrap().out.clear();
+                let mut win_cnt = 0i32;
+                let mut draw_cnt = 0;
+                let mut ply = 0;
+                loop {
+                    if legal_moves(&pos).is_empty() || pos.halfmove >= 100 || insufficient(&pos) {
+                        break;
+                    }
+                    let n = hist.len();
+                    let mut reps = 0;
+                    let mut k = 2;
+                    while k <= (pos.halfmove as usize).min(n) {
+                        if hist[n - k] == pos.hash {
+                            reps += 1;
+                        }
+                        k += 2;
+                    }
+                    if reps >= 2 {
+                        break;
+                    }
+                    s.hash_hist = hist.clone();
+                    let (m, v) = s.search(&pos, &lim);
+                    if m == NO_MOVE {
+                        break;
+                    }
+                    let ws = if pos.stm == WHITE { v } else { -v };
+                    if ws >= 2000 {
+                        win_cnt = win_cnt.max(0) + 1;
+                    } else if ws <= -2000 {
+                        win_cnt = win_cnt.min(0) - 1;
+                    } else {
+                        win_cnt = 0;
+                    }
+                    if win_cnt.abs() >= 4 {
+                        break;
+                    }
+                    if ply >= 80 && v.abs() <= 8 {
+                        draw_cnt += 1;
+                    } else {
+                        draw_cnt = 0;
+                    }
+                    if draw_cnt >= 10 || ply >= 400 {
+                        break;
+                    }
+                    let samples = std::mem::take(&mut s.sampler.as_mut().unwrap().out);
+                    sampled.fetch_add(samples.len() as u64, Ordering::Relaxed);
+                    for (p, e, sply) in samples {
+                        if p.checkers != 0 || legal_moves(&p).is_empty() {
+                            continue;
+                        }
+                        sc.hash_hist.clear();
+                        let (bm, bv) = sc.search(&p, &lim);
+                        if bm == NO_MOVE || is_noisy(bm) || bv.abs() >= MATE_BOUND {
+                            continue;
+                        }
+                        let w = if p.stm == WHITE { bv } else { -bv };
+                        writeln!(f, "{}\t{}\t{}\t{}\t{}", p.to_fen(), w.clamp(-32000, 32000), p.move_uci(bm), e, sply)
+                            .unwrap();
+                        kept.fetch_add(1, Ordering::Relaxed);
+                    }
+                    hist.push(pos.hash);
+                    pos.make_move(m);
+                    ply += 1;
+                }
+                games += 1;
+                if games % 20 == 0 {
+                    let _ = f.flush();
+                }
+                if t == 0 && rng.next() % 20 == 0 {
+                    let el = start.elapsed().as_secs_f64();
+                    let k = kept.load(Ordering::Relaxed);
+                    println!(
+                        "sampled {} kept {} ({:.0} kept/s) elapsed {:.0}s",
+                        sampled.load(Ordering::Relaxed),
+                        k,
+                        k as f64 / el,
+                        el
+                    );
+                }
+            }
+            f.flush().unwrap();
+        }));
+    }
+    for h in hs {
+        h.join().unwrap();
+    }
+    println!("done sampled {} kept {}", sampled.load(Ordering::Relaxed), kept.load(Ordering::Relaxed));
+}

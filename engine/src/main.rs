@@ -474,6 +474,18 @@ fn main() {
                 datagen::run(threads as usize, prefix, nodes, seconds, num(6).unwrap_or(0));
                 return;
             }
+            "isample" => {
+                // isample <threads> <prefix> <nodes> <seconds> <per_million> [seed]
+                let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
+                let (Some(threads), Some(prefix), Some(nodes), Some(seconds), Some(pm)) =
+                    (num(2), args.get(3), num(4), num(5), num(6))
+                else {
+                    eprintln!("usage: incipit isample <threads> <prefix> <nodes> <seconds> <per_million> [seed]");
+                    std::process::exit(2);
+                };
+                datagen::isample(threads as usize, prefix, nodes, seconds, pm, num(7).unwrap_or(0));
+                return;
+            }
             "l1perm" if args.len() >= 5 => {
                 if let Err(e) = nnue::l1perm(&args[2], &args[3], &args[4]) {
                     eprintln!("error: {}", e);

@@ -294,6 +294,27 @@ fn see_vals() -> [i32; 7] {
 /// at small offsets (short instruction encodings), and fields added later go at
 /// the end, so they can't shift the hot ones (layout changes cost 0.5-2% nps).
 #[repr(C)]
+/// Samples positions the search evaluates (each fresh evaluation below the
+/// root with probability `thresh / 2^64`), with their static eval and ply.
+pub struct Sampler {
+    pub state: u64,
+    pub thresh: u64,
+    pub out: Vec<(Position, i32, usize)>,
+}
+
+impl Sampler {
+    #[inline(always)]
+    fn offer(&mut self, pos: &Position, e: i32, ply: usize) {
+        self.state = self.state.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        if ply > 0 && (z ^ (z >> 31)) < self.thresh {
+            self.out.push((*pos, e, ply));
+        }
+    }
+}
+
 pub struct Searcher {
     // Every node.
     pub nodes: u64,
@@ -343,6 +364,9 @@ pub struct Searcher {
     stack: Align64<[Frame; MAX_PLY + 8]>,
     pv_len: Align64<[usize; MAX_PLY + 2]>,
     pub stats: Stats,
+    /// Datagen only (`isample`): records a random sample of freshly evaluated
+    /// positions from inside the search. None in play.
+    pub sampler: Option<Box<Sampler>>,
     // Per search / time checks.
     pub stop_flag: Arc<AtomicBool>,
     start: Instant,
@@ -617,6 +641,7 @@ impl Searcher {
             helper_slots: Arc::new([]),
             root_node_counts: Box::new([[0; 64]; 64]),
             stats: Stats::default(),
+            sampler: None,
             acc: vec![Acc::new(); MAX_PLY + 8],
             lazy: vec![LazyAcc { pos: Position::empty(), m: 0, state: ACC_DONE }; MAX_PLY + 8],
             eval_scratch: nnue::Scratch::new(),
@@ -894,6 +919,9 @@ impl Searcher {
         let e = e.clamp(-MATE_BOUND + 1, MATE_BOUND - 1);
         self.tt.store_eval(pos.hash, e);
         self.stats.evals += 1;
+        if let Some(sm) = self.sampler.as_deref_mut() {
+            sm.offer(pos, e, ply);
+        }
         e
     }
 

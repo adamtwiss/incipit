@@ -49,6 +49,9 @@ use std::sync::Mutex;
 
 const USAGE: &str = "\
 usage:
+  datatools isample <a_coef> <b_coef> <seed> <out.vf> <in.txt> ...
+                                              `incipit isample` lines -> one-move viriformat games, each with a
+                                              WDL drawn from the wdlfit model (a, b) at its score
   datatools pgn <out.vf> [--tb-label CP] <in.pgn | -> ...
                                               OpenBench/fastchess PGNs -> viriformat (--tb-label: tablebase
                                               win/loss scores become +-CP labels instead of unscored)
@@ -177,6 +180,7 @@ fn main() {
         Some("posfens") if args.len() == 3 => cmd_posfens(&args[2]),
         Some("setscores") if args.len() == 5 => cmd_setscores(&args[2], &args[3], &args[4]),
         Some("pgnmoves") if args.len() >= 3 => cmd_pgnmoves(&args[2..]),
+        Some("isample") if args.len() >= 7 => cmd_isample(&args[2], &args[3], &args[4], &args[5], &args[6..]),
         _ => Err(USAGE.to_string()),
     };
     if let Err(e) = result {
@@ -1798,5 +1802,70 @@ fn cmd_pgnmoves(inputs: &[String]) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+/// `incipit isample` output (FEN, white-relative score, best move, ...) to
+/// viriformat: one single-move game per position. These positions have no game
+/// result, so each gets W/D/L drawn from the WDL model P(win) = sigmoid((x - a) / b),
+/// P(loss) = sigmoid((-x - a) / b) (x: side-to-move score, a and b cubic in
+/// material / 58, as `wdlfit` and `calibrate`), using the raw fit of the set
+/// whose net and node count labelled them: in expectation the result says
+/// what the score says, and calibrating with the same fit is consistent.
+fn cmd_isample(a: &str, b: &str, seed: &str, out: &str, inputs: &[String]) -> Result<(), String> {
+    let c = Calib::new(a, b, None)?;
+    let mut st: u64 = seed.parse().map_err(|_| format!("bad seed {}", seed))?;
+    let mut next = || {
+        st = st.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = st;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let sig = |z: f64| 1.0 / (1.0 + (-z).exp());
+    let mut w = std::io::BufWriter::with_capacity(1 << 20, File::create(out).map_err(|e| format!("{}: {}", out, e))?);
+    let (mut n, mut bad) = (0u64, 0u64);
+    let mut counts = [0u64; 3];
+    for input in inputs {
+        let rd = open_input(input)?;
+        for line in std::io::BufRead::lines(rd) {
+            let line = line.map_err(|e| format!("{}: {}", input, e))?;
+            let f: Vec<&str> = line.split('\t').collect();
+            let parsed = (f.len() >= 3).then(|| ()).and_then(|_| {
+                let pos = position::Position::from_fen(f[0])?;
+                let score: i16 = f[1].parse().ok()?;
+                let m = pos.parse_move(f[2])?;
+                Some((pos, score, m))
+            });
+            let Some((pos, score, m)) = parsed else {
+                bad += 1;
+                continue;
+            };
+            let mat = (material(&pos) as f64).clamp(17.0, 78.0) / 58.0;
+            let (am, bm) = (Calib::poly(&c.ca, mat), Calib::poly(&c.cb, mat).max(1.0));
+            let x = if pos.stm == position::WHITE { score as f64 } else { -(score as f64) };
+            let (pw, pl) = (sig((x - am) / bm), sig((-x - am) / bm));
+            let u = next();
+            // Side-to-move outcome, then the white-relative viri code.
+            let stm_res = if u < pw {
+                2
+            } else if u < pw + pl {
+                0
+            } else {
+                1
+            };
+            let wdl = if pos.stm == position::WHITE { stm_res } else { 2 - stm_res } as u8;
+            counts[wdl as usize] += 1;
+            viri::Game { start: pos, wdl, moves: vec![(m, score)] }
+                .write(&mut w)
+                .map_err(|e| format!("{}: {}", out, e))?;
+            n += 1;
+        }
+    }
+    w.flush().map_err(|e| e.to_string())?;
+    println!(
+        "isample {} positions ({} unparsed), white-relative L/D/W {}/{}/{}",
+        n, bad, counts[0], counts[1], counts[2]
+    );
     Ok(())
 }
