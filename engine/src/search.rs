@@ -1822,7 +1822,13 @@ impl Searcher {
                 for i in 0..n {
                     pick(list.as_mut_slice(), scores.as_mut_slice(), i, n);
                     let m = list[i];
-                    if !pos.see_ge(m, pc_beta - static_eval, &see_vals()) {
+                    let pc_see = if on(P::UseProbcutCapHist) {
+                        let ch = self.capt[pos.board[mfrom(m)] as usize][mto(m)][pos.captured_type(m)] as i32;
+                        pc_beta - static_eval - ch / tp(P::ProbcutCapDiv)
+                    } else {
+                        pc_beta - static_eval
+                    };
+                    if !pos.see_ge(m, pc_see, &see_vals()) {
                         continue;
                     }
                     let mut child = *pos;

@@ -56,6 +56,8 @@ params! {
     RazorMul = "RazorMul", 88, 20, 200, 9;
     NmpEvalDiv = "NmpEvalDiv", 132, 60, 400, 15;
     ProbcutMargin = "ProbcutMargin", 284, 100, 350, 13;
+    // ProbCut SEE threshold shift by capture history (self.capt / ProbcutCapDiv).
+    ProbcutCapDiv = "ProbcutCapDiv", 64, 16, 256, 12;
     FutBase = "FutBase", 56, 30, 250, 11;
     FutMul = "FutMul", 55, 10, 200, 8;
     // Futility margin by quiet history: a quiet's history sum (the ordering
@@ -257,6 +259,8 @@ params! {
     UseRazorMateGuard = "UseRazorMateGuard", 1, 0, 1, 0;
     UseNmp = "UseNmp", 1, 0, 1, 0;
     UseProbcut = "UseProbcut", 1, 0, 1, 0;
+    // Shift ProbCut SEE threshold by -capt_hist / ProbcutCapDiv.
+    UseProbcutCapHist = "UseProbcutCapHist", 1, 0, 1, 0;
     UseIir = "UseIir", 1, 0, 1, 0;
     UseLmp = "UseLmp", 1, 0, 1, 0;
     UseFut = "UseFut", 1, 0, 1, 0;
