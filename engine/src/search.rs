@@ -18,6 +18,8 @@ pub const MAX_PLY: usize = 128;
 pub const TB_WIN: i32 = MATE - 2 * MAX_PLY as i32;
 const CORR_SIZE: usize = 16384;
 pub const CORR_GRAIN: i32 = 256;
+/// Fractional steps per centipawn in `eval_err`.
+const ERR_GRAIN: i32 = 32;
 
 /// The history's threat index of a move: bit 0 when the opponent attacks
 /// the square it leaves, bit 1 when it attacks the square it goes to
@@ -380,6 +382,9 @@ pub struct Searcher {
     /// Root in the tablebases and drawn: the root moves that keep the
     /// result, the only ones searched (empty: no restriction).
     root_tb: Vec<Move>,
+    /// Running mean (cp x ERR_GRAIN) of how far search scores fell short of
+    /// the static eval: [previous move, the one before][stm][piece-square].
+    eval_err: Box<[[[i16; 768]; 2]; 2]>,
 }
 
 /// One completed iteration: depth, best move, score, nodes and time so far.
@@ -622,6 +627,7 @@ impl Searcher {
             eval_scratch: nnue::Scratch::new(),
             root_pos: Position::empty(),
             refresh_cache: nnue::RefreshCache::new(),
+            eval_err: Box::new([[[0; 768]; 2]; 2]),
         };
         s.init_lmr();
         s
@@ -648,6 +654,7 @@ impl Searcher {
         Arc::get_mut(&mut self.sh).expect("histories cleared during a search").clear();
         *self.capt = [[[0; 7]; 64]; 12];
         self.killers = Align64([[0; 2]; MAX_PLY + 4]);
+        *self.eval_err = [[[0; 768]; 2]; 2];
     }
 
     #[inline(always)]
@@ -1697,6 +1704,13 @@ impl Searcher {
                     (eval_corr.abs().min(120) - tp(P::UncRfpMid)) * tp(P::UncRfpMul) / 16
                 } else {
                     0
+                }
+                + if on(P::UseRfpErr) {
+                    let err =
+                        (self.eval_err[0][pos.stm][prev1] as i32 + self.eval_err[1][pos.stm][prev2] as i32) / ERR_GRAIN;
+                    ((err - tp(P::RfpErrMid)) * tp(P::RfpErrMul) / 16).min(60)
+                } else {
+                    0
                 };
             if on(P::UseRfpMinMargin) {
                 margin = margin.max(tp(P::RfpMinMargin));
@@ -2395,6 +2409,23 @@ impl Searcher {
             let restricted = root && (!self.search_moves.is_empty() || !self.root_excluded.is_empty());
             if !restricted || bound == BOUND_LOWER {
                 self.tt.store(pos.hash, best_move, ss, raw_eval, depth, bound, pv_node || tt_pv);
+            }
+            // How far the score fell short of the eval (a lower bound says
+            // it did not), where the best move is quiet or none.
+            if on(P::UseRfpErr)
+                && !in_check
+                && (best_move == 0 || !is_noisy(best_move))
+                && best_score.abs() < MATE_BOUND
+            {
+                let short = if bound != BOUND_LOWER { (static_eval - best_score).clamp(0, 313) * ERR_GRAIN } else { 0 };
+                let w = (4 * (depth + 1)).min(31);
+                for (k, i) in [prev1, prev2].into_iter().enumerate() {
+                    // Row 0 (no such move) is never updated, so it reads as 0.
+                    if i != 0 {
+                        let e = &mut self.eval_err[k][pos.stm][i];
+                        *e += ((short - *e as i32) * w / 256) as i16;
+                    }
+                }
             }
             if !restricted
                 && !in_check
