@@ -131,6 +131,11 @@ params! {
     // correction is large and slightly less where it is small.
     UncRfpMid = "UncRfpMid", 26, 0, 80, 5;
     UncRfpMul = "UncRfpMul", 8, 0, 32, 2;
+    // RFP margin by the recent eval error: (error in cp - RfpErrMid) x
+    // RfpErrMul / 16, where the error is a running mean of how far search
+    // scores fell short of the static eval for this side to move.
+    RfpErrMid = "RfpErrMid", 9, 0, 60, 3;
+    RfpErrMul = "RfpErrMul", 32, 0, 96, 4;
     // Horizon extension: a stand-pat cut at the main search's horizon less
     // than HxMargin (cp) above beta, with an eval correction of HxCorr or
     // more either way, is searched at depth 1 instead. Round values: any
@@ -329,6 +334,7 @@ params! {
     UseBsaLmr = "UseBsaLmr", 1, 0, 1, 0;
     UseRfpPidx = "UseRfpPidx", 0, 0, 1, 0;
     UseUncRfp = "UseUncRfp", 1, 0, 1, 0;
+    UseRfpErr = "UseRfpErr", 1, 0, 1, 0;
     UseCorrUndamped = "UseCorrUndamped", 1, 0, 1, 0;
     UseHorizonExt = "UseHorizonExt", 1, 0, 1, 0;
     // No null-move pruning at a node whose beta is a draw score (0, or +-1
