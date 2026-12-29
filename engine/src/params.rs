@@ -228,6 +228,11 @@ params! {
     // +-CorrDiffClamp cp) by min(depth + 1, CorrUpdateCap) / 256; entries are
     // kept within +-CorrLimit cp.
     CorrUpdateCap = "CorrUpdateCap", 17, 4, 64, 3;
+    // An entry's first CorrFresh updates move it further, from (8 + CorrFresh)
+    // / 8 times the usual step down to 1, at most CorrFreshCap / 256 of the
+    // error: a new entry knows nothing yet.
+    CorrFresh = "CorrFresh", 64, 0, 200, 8;
+    CorrFreshCap = "CorrFreshCap", 48, 4, 96, 4;
     CorrDiffClamp = "CorrDiffClamp", 313, 100, 1000, 45;
     CorrLimit = "CorrLimit", 41, 8, 256, 12;
     // Weight of the continuation correction (keyed by the previous move's
@@ -318,6 +323,7 @@ params! {
     // Quadratic depth weighting for correction-history updates: dampens
     // shallow leaf noise and gives deeper searches proportionally more weight.
     UseCorrQuad = "UseCorrQuad", 1, 0, 1, 0;
+    UseCorrFresh = "UseCorrFresh", 1, 0, 1, 0;
     // LMR by the child's static eval: one ply less for a move whose child eval
     // (mover's view) is at least alpha - CevLmrMargin, one more below
     // alpha - CevLmrMore.

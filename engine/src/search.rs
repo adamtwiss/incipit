@@ -3,7 +3,7 @@ use crate::nnue::{self, Acc};
 use crate::params::{on, tp, P};
 use crate::position::*;
 use crate::tt::*;
-use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -454,6 +454,12 @@ pub struct SharedHist {
     corr_cont: [[AtomicI16; 768]; 2],
     /// The same keyed by our own move two plies back.
     corr_cont2: [[AtomicI16; 768]; 2],
+    /// How often each correction entry has been updated (saturating; read
+    /// only by the updates): pawn, non-pawn, the two continuation tables.
+    corr_n: [[AtomicU8; CORR_SIZE]; 2],
+    corr_np_n: [[[AtomicU8; CORR_SIZE]; 2]; 2],
+    corr_cont_n: [[AtomicU8; 768]; 2],
+    corr_cont2_n: [[AtomicU8; 768]; 2],
 }
 
 impl SharedHist {
@@ -940,20 +946,27 @@ impl Searcher {
         // toward the residual, which settles at error / (1 + combined weight):
         // the correction feeds back against itself and stays short.
         let incr = on(P::UseCorrIncr);
-        let f = |e: &AtomicI16| {
+        let (fresh, fresh_cap) = (if on(P::UseCorrFresh) { tp(P::CorrFresh) } else { 0 }, tp(P::CorrFreshCap));
+        let f = |e: &AtomicI16, seen: &AtomicU8| {
             let v = e.load(Ordering::Relaxed) as i32;
+            let mut w = w;
+            let n = seen.load(Ordering::Relaxed) as i32;
+            if n < fresh {
+                w = (w * (8 + fresh - n) / 8).min(fresh_cap.max(w));
+                seen.store((n + 1) as u8, Ordering::Relaxed);
+            }
             let n = if incr { v + target * w / 256 } else { (v * (256 - w) + target * w) / 256 };
             e.store(n.clamp(-lim, lim) as i16, Ordering::Relaxed)
         };
         let (corr, corr_np) = (&self.sh.corr[pos.stm], &self.sh.corr_np[pos.stm]);
-        f(&corr[(pos.pawn_key as usize) & m]);
-        f(&corr_np[0][(pos.np_key[0] as usize) & m]);
-        f(&corr_np[1][(pos.np_key[1] as usize) & m]);
+        f(&corr[(pos.pawn_key as usize) & m], &self.sh.corr_n[pos.stm][(pos.pawn_key as usize) & m]);
+        f(&corr_np[0][(pos.np_key[0] as usize) & m], &self.sh.corr_np_n[pos.stm][0][(pos.np_key[0] as usize) & m]);
+        f(&corr_np[1][(pos.np_key[1] as usize) & m], &self.sh.corr_np_n[pos.stm][1][(pos.np_key[1] as usize) & m]);
         if on(P::UseCorrCont) && prev1 != 0 {
-            f(&self.sh.corr_cont[pos.stm][prev1]);
+            f(&self.sh.corr_cont[pos.stm][prev1], &self.sh.corr_cont_n[pos.stm][prev1]);
         }
         if on(P::UseCorrCont2) && prev2 != 0 {
-            f(&self.sh.corr_cont2[pos.stm][prev2]);
+            f(&self.sh.corr_cont2[pos.stm][prev2], &self.sh.corr_cont2_n[pos.stm][prev2]);
         }
     }
 
