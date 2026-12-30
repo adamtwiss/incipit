@@ -365,11 +365,11 @@ pub struct Searcher {
     /// Root moves skipped by the root search: the moves of the earlier MultiPV
     /// lines while a later line is searched (empty otherwise).
     root_excluded: Vec<Move>,
-    /// Gain history: the average change in static eval, from the mover's
-    /// side, that a quiet move by this piece to this square brings
-    /// ([piece][to], cp). Learned at every node a quiet move leads to, not
-    /// only at cutoffs, from the evals the search computes anyway.
-    gain: Vec<[i32; 64]>,
+    /// Gain history: the average change and mean absolute deviation in static
+    /// eval, from the mover's side, that a quiet move by this piece to this
+    /// square brings ([piece][to], cp). Learned at every node a quiet move
+    /// leads to, not only at cutoffs, from the evals the search computes anyway.
+    gain: Vec<[(i32, i32); 64]>,
     /// The quiet move that led to each ply, for `gain_learn`: (piece, to,
     /// the parent's static eval).
     gain_par: Vec<Option<(u8, u8, i32)>>,
@@ -601,7 +601,7 @@ impl Searcher {
             iter_log: None,
             multi_pv: 1,
             root_excluded: Vec::new(),
-            gain: vec![[0; 64]; 12],
+            gain: vec![[(0, 0); 64]; 12],
             gain_par: vec![None; MAX_PLY + 16],
             line_scores: Vec::new(),
             lines: Vec::new(),
@@ -644,7 +644,7 @@ impl Searcher {
         // this is the only one.
         Arc::get_mut(&mut self.tt).expect("TT cleared during a search").clear();
         *self.hist = [[[[0; 64]; 64]; 4]; 2];
-        self.gain.iter_mut().for_each(|g| *g = [0; 64]);
+        self.gain.iter_mut().for_each(|g| *g = [(0, 0); 64]);
         Arc::get_mut(&mut self.sh).expect("histories cleared during a search").clear();
         *self.capt = [[[0; 7]; 64]; 12];
         self.killers = Align64([[0; 2]; MAX_PLY + 4]);
@@ -2072,7 +2072,8 @@ impl Searcher {
                         && lmr_d <= tp(P::HistPruneDepth)
                         && hist_score
                             + if on(P::UseGainHistPrune) && on(P::UseGainHist) {
-                                (self.gain[pos.board[mfrom(m)] as usize][mto(m)] - tp(P::GainHpMid)) * tp(P::GainHpMul)
+                                (self.gain[pos.board[mfrom(m)] as usize][mto(m)].0 - tp(P::GainHpMid))
+                                    * tp(P::GainHpMul)
                             } else {
                                 0
                             }
@@ -2497,8 +2498,12 @@ impl Searcher {
         if let Some((pc, to, pe)) = self.gain_par[ply].take() {
             if eval.abs() < MATE_BOUND && pe.abs() < MATE_BOUND {
                 let g = (-eval - pe).clamp(-600, 600);
-                let a = &mut self.gain[pc as usize][to as usize];
-                *a += (g - *a) / 16;
+                let e = &mut self.gain[pc as usize][to as usize];
+                let d = (g - e.0).abs();
+                e.0 += (g - e.0) / 16;
+                if on(P::UseGainSpread) {
+                    e.1 += (d - e.1) / 16;
+                }
             }
         }
     }
@@ -2507,7 +2512,8 @@ impl Searcher {
     #[inline(always)]
     fn gain_order(&self, pos: &Position, m: Move) -> i32 {
         if on(P::UseGainHist) {
-            self.gain[pos.board[mfrom(m)] as usize][mto(m)] * tp(P::GainOrdMul)
+            let (mean, mad) = self.gain[pos.board[mfrom(m)] as usize][mto(m)];
+            mean * tp(P::GainOrdMul) + if on(P::UseGainSpread) { mad * tp(P::GainSpreadMul) } else { 0 }
         } else {
             0
         }

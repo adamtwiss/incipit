@@ -361,6 +361,10 @@ params! {
     // gets its full-window search one ply shallower, from depth PvFhDepth.
     PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
     UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
+    // Quiet ordering: the move's learned eval-gain mean absolute deviation (cp)
+    // times this joins the gain-history ordering term (ordering only).
+    GainSpreadMul = "GainSpreadMul", 16, 0, 128, 6;
+    UseGainSpread = "UseGainSpread", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
