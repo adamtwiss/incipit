@@ -835,11 +835,21 @@ impl Position {
     /// `val` holds the piece values by piece type (the search's SEE parameters).
     #[inline(always)]
     pub fn see_ge(&self, m: Move, threshold: i32, val: &[i32; 7]) -> bool {
-        self.see_ge_impl(m, threshold, val, crate::params::on(crate::params::P::UsePinSee))
+        self.see_ge_impl(m, threshold, val, crate::params::on(crate::params::P::UsePinSee), !0)
+    }
+
+    /// `see_ge` for a caller that already holds `attacked`, the squares the
+    /// side not to move attacks (`attacks_by`). With neither the origin nor the
+    /// target among them nothing can recapture: a slider uncovered by the move
+    /// would already attack the origin.
+    #[inline(always)]
+    pub fn see_ge_att(&self, m: Move, threshold: i32, val: &[i32; 7], attacked: u64) -> bool {
+        self.see_ge_impl(m, threshold, val, crate::params::on(crate::params::P::UsePinSee), attacked)
     }
 
     /// `see_ge` with the pin rule chosen by the caller (the tests compare both).
-    fn see_ge_impl(&self, m: Move, threshold: i32, val: &[i32; 7], pins: bool) -> bool {
+    /// `attacked`: squares the opponent attacks, or all when not known.
+    fn see_ge_impl(&self, m: Move, threshold: i32, val: &[i32; 7], pins: bool, attacked: u64) -> bool {
         let flag = mflag(m);
         if is_promo(m) || flag == F_EP || flag == F_KCASTLE || flag == F_QCASTLE {
             return threshold <= 0;
@@ -857,6 +867,9 @@ impl Position {
         // the bar, the answer is yes.
         let mut victim = pc_type(self.board[origin]);
         if balance - val[victim] >= threshold {
+            return true;
+        }
+        if attacked & (1u64 << origin | 1u64 << target) == 0 {
             return true;
         }
 
@@ -1060,6 +1073,26 @@ mod tests {
         let r2 = Position::from_fen("4k3/4q3/4p3/4R3/8/8/8/K7 w - - 0 1").unwrap();
         assert!(r.see_ge(r.parse_move("e5e6").unwrap(), 0, &val));
         assert!(!r2.see_ge(r2.parse_move("e5e6").unwrap(), 0, &val));
+    }
+
+    /// Knowing the attacked squares never changes an exchange's answer.
+    #[test]
+    fn see_with_attack_map() {
+        let val = [100, 320, 330, 500, 950, 20000, 0];
+        let mut quick = 0;
+        for p in random_positions(4, 75) {
+            let att = p.attacks_by(p.stm ^ 1);
+            let mut list = MoveList::new();
+            p.gen_moves(&mut list, false);
+            for i in 0..list.len() {
+                let m = list[i];
+                quick += (att & (1u64 << mfrom(m) | 1u64 << mto(m)) == 0) as usize;
+                for t in [-900, -300, -100, -1, 0, 1, 100, 400] {
+                    assert_eq!(p.see_ge_att(m, t, &val, att), p.see_ge(m, t, &val), "{} {}", p.to_fen(), m);
+                }
+            }
+        }
+        assert!(quick > 1000);
     }
 
     /// Chess960: which rook a castling right belongs to is part of the

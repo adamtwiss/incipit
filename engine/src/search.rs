@@ -2008,7 +2008,7 @@ impl Searcher {
                     } else {
                         tp(P::GoodCaptureSee)
                     };
-                    if !pos.see_ge(list[i], good_bar, &see_vals()) {
+                    if !pos.see_ge_att(list[i], good_bar, &see_vals(), threats) {
                         // A losing capture after all: it goes behind the quiets
                         // (score_moves). The pick is undone so the list keeps
                         // its generation order, and the pick runs again.
@@ -2090,7 +2090,7 @@ impl Searcher {
                     } else {
                         -tp(P::SeeQuiet) * lmr_d * lmr_d
                     };
-                    if on(P::UseSeeQuiet) && !in_check && !pos.see_ge(m, see_bar, &see_vals()) {
+                    if on(P::UseSeeQuiet) && !in_check && !pos.see_ge_att(m, see_bar, &see_vals(), threats) {
                         self.stats.see_quiet += 1;
                         continue;
                     }
@@ -2104,7 +2104,7 @@ impl Searcher {
                     };
                     // A good capture (ordered so by its SEE against good_bar)
                     // passes any bar at or below that without another exchange evaluation.
-                    if (mscore < 0 || noisy_bar > good_bar) && !pos.see_ge(m, noisy_bar, &see_vals()) {
+                    if (mscore < 0 || noisy_bar > good_bar) && !pos.see_ge_att(m, noisy_bar, &see_vals(), threats) {
                         self.stats.see_noisy += 1;
                         continue;
                     }

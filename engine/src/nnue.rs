@@ -1573,13 +1573,25 @@ unsafe fn rows_base(
             }
         }
         for &r in a8 {
-            for k in 0..K {
-                x[k] = vaddw_s8(x[k], vld1_s8(r.add(o + 8 * k)));
+            // One full load feeds both halves.
+            for k in 0..K / 2 {
+                let v = vld1q_s8(r.add(o + 16 * k));
+                x[2 * k] = vaddw_s8(x[2 * k], vget_low_s8(v));
+                x[2 * k + 1] = vaddw_high_s8(x[2 * k + 1], v);
+            }
+            if K % 2 == 1 {
+                x[K - 1] = vaddw_s8(x[K - 1], vld1_s8(r.add(o + 8 * (K - 1))));
             }
         }
         for &r in s8 {
-            for k in 0..K {
-                x[k] = vsubw_s8(x[k], vld1_s8(r.add(o + 8 * k)));
+            // One full load feeds both halves.
+            for k in 0..K / 2 {
+                let v = vld1q_s8(r.add(o + 16 * k));
+                x[2 * k] = vsubw_s8(x[2 * k], vget_low_s8(v));
+                x[2 * k + 1] = vsubw_high_s8(x[2 * k + 1], v);
+            }
+            if K % 2 == 1 {
+                x[K - 1] = vsubw_s8(x[K - 1], vld1_s8(r.add(o + 8 * (K - 1))));
             }
         }
         for k in 0..K {
