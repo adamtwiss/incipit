@@ -361,6 +361,9 @@ params! {
     // gets its full-window search one ply shallower, from depth PvFhDepth.
     PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
     UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
+    // Blend main quiet-history gravity halfway toward the combined quiet-history
+    // residual used by continuation history updates.
+    UseMainCoupledGrav = "UseMainCoupledGrav", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.

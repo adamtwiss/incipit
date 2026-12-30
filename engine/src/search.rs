@@ -2441,9 +2441,13 @@ impl Searcher {
         let c2 = if prev2 != 0 { self.sh.cont[prev2][ci].load(Ordering::Relaxed) as i32 } else { 0 };
         let c4 = if prev4 != 0 { self.sh.cont[prev4][ci].load(Ordering::Relaxed) as i32 } else { 0 };
         let ab = bonus.abs();
-        *main_slot = (mv + bonus - mv * ab / 16384) as i16;
         let h = (mv + cont_w(c1, tp(P::ContW1)) + cont_w(c2, tp(P::ContW2)) + cont_w(c4, tp(P::ContW4)))
             .clamp(-32768, 32768);
+        *main_slot = if on(P::UseMainCoupledGrav) {
+            (mv + bonus - (mv + h / 2) * ab / 32768).clamp(-16384, 16384) as i16
+        } else {
+            (mv + bonus - mv * ab / 16384) as i16
+        };
         let delta = bonus - h * ab / 32768;
         if prev1 != 0 {
             self.sh.cont[prev1][ci].store((c1 + delta).clamp(-16384, 16384) as i16, Ordering::Relaxed);
