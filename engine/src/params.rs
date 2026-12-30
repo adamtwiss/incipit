@@ -361,6 +361,11 @@ params! {
     // gets its full-window search one ply shallower, from depth PvFhDepth.
     PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
     UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
+    // A null-move cut stores nothing in the TT, so an entry with a move and a
+    // lower bound at beta or above usually means the null move failed here
+    // before: skip it if that entry is at most NmpTtSkipDepth plies shallower.
+    NmpTtSkipDepth = "NmpTtSkipDepth", 3, 0, 8, 1;
+    UseNmpTtSkip = "UseNmpTtSkip", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.

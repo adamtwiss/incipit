@@ -1744,6 +1744,13 @@ impl Searcher {
                 // draw score and the other side beta one above it, so only
                 // the claiming side is excluded.
                 && !(on(P::UseNmpDrawGuard) && beta.abs() == on(P::UseDrawJitter) as i32)
+                // The null move most likely failed here already (NmpTtSkipDepth).
+                && !(on(P::UseNmpTtSkip)
+                    && tte.is_some()
+                    && tt_move != 0
+                    && tt_bound == BOUND_LOWER
+                    && tt_score >= beta
+                    && tt_depth >= depth - tp(P::NmpTtSkipDepth))
             {
                 self.stats.nmp_tries += 1;
                 let r = tp(P::NmpBase) + depth / 3 + ((eval - beta) / tp(P::NmpEvalDiv)).min(tp(P::NmpEvalCap));
