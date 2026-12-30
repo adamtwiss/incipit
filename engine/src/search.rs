@@ -2034,12 +2034,14 @@ impl Searcher {
             if quiet && skip_quiets {
                 continue;
             }
+            let is_boosted =
+                mscore >= (1 << 27) || (on(P::UseKillerBonus) && quiet && (m == killers[0] || m == killers[1]));
             // TT/killer priority is an ordering bonus, not a history value.
             // Other quiets already carry their history in the ordering score,
             // with the gain history's share, which is for ordering only.
             let hist_score = if !quiet {
                 0
-            } else if mscore < (1 << 27) {
+            } else if !is_boosted {
                 mscore - self.gain_order(pos, m)
             } else {
                 self.quiet_history(pos, m, [prev1, prev2, prev4], threats)
@@ -2064,7 +2066,7 @@ impl Searcher {
                         self.stats.futility += 1;
                         // A boosted move can precede quiets with higher
                         // history. Its failure cannot prune those moves too.
-                        skip_quiets = !on(P::UseFutHist) || mscore < (1 << 27);
+                        skip_quiets = !on(P::UseFutHist) || !is_boosted;
                         continue;
                     }
                     if on(P::UseHistPrune)
@@ -2202,7 +2204,7 @@ impl Searcher {
                         r -= 1;
                     }
                     // Killers (good captures have their own term above).
-                    if quiet && mscore >= (1 << 27) {
+                    if quiet && is_boosted {
                         r -= 1;
                     }
                     if tt_capture {
@@ -2571,14 +2573,24 @@ impl Searcher {
                     // never reached are never evaluated.
                     (1 << 28) + base
                 }
-            } else if m == killers[0] {
+            } else if !on(P::UseKillerBonus) && m == killers[0] {
                 (1 << 27) + 2
-            } else if m == killers[1] {
+            } else if !on(P::UseKillerBonus) && m == killers[1] {
                 (1 << 27) + 1
             } else {
+                let kb = if !on(P::UseKillerBonus) {
+                    0
+                } else if m == killers[0] {
+                    tp(P::KillerBonus0)
+                } else if m == killers[1] {
+                    tp(P::KillerBonus1)
+                } else {
+                    0
+                };
                 self.quiet_history(pos, m, [prev1, prev2, prev4], threats)
                     + if check_sq[pc_type(pos.board[mfrom(m)])] >> mto(m) & 1 != 0 { tp(P::CheckBonus) } else { 0 }
                     + self.gain_order(pos, m)
+                    + kb
             };
             scores.push(score);
         }

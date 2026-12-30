@@ -361,6 +361,11 @@ params! {
     // gets its full-window search one ply shallower, from depth PvFhDepth.
     PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
     UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
+    // Additive quiet-ordering bonuses (history scale) for the primary and
+    // secondary killer moves when UseKillerBonus is enabled.
+    KillerBonus0 = "KillerBonus0", 24576, 0, 49152, 2458;
+    KillerBonus1 = "KillerBonus1", 12288, 0, 49152, 2458;
+    UseKillerBonus = "UseKillerBonus", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.
