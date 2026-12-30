@@ -844,6 +844,7 @@ impl Position {
     /// would already attack the origin.
     #[inline(always)]
     pub fn see_ge_att(&self, m: Move, threshold: i32, val: &[i32; 7], attacked: u64) -> bool {
+        debug_assert_eq!(attacked, self.attacks_by(self.stm ^ 1), "stale or wrong-side attack map");
         self.see_ge_impl(m, threshold, val, crate::params::on(crate::params::P::UsePinSee), attacked)
     }
 
