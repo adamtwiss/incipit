@@ -49,6 +49,7 @@ use std::sync::Mutex;
 
 const USAGE: &str = "\
 usage:
+  datatools noresult <out_dir> <in.vf> ...   copies with the no-result bit set on every game
   datatools isample <a_coef> <b_coef> <seed> <out.vf> <in.txt> ...
                                               `incipit isample` lines -> one-move viriformat games, each with a
                                               WDL drawn from the wdlfit model (a, b) at its score
@@ -180,6 +181,7 @@ fn main() {
         Some("posfens") if args.len() == 3 => cmd_posfens(&args[2]),
         Some("setscores") if args.len() == 5 => cmd_setscores(&args[2], &args[3], &args[4]),
         Some("pgnmoves") if args.len() >= 3 => cmd_pgnmoves(&args[2..]),
+        Some("noresult") if args.len() >= 4 => cmd_noresult(&args[2], &args[3..]),
         Some("isample") if args.len() >= 7 => cmd_isample(&args[2], &args[3], &args[4], &args[5], &args[6..]),
         _ => Err(USAGE.to_string()),
     };
@@ -1805,6 +1807,25 @@ fn cmd_pgnmoves(inputs: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `noresult <out_dir> <in.vf> ...`: copies each file with the no-result bit
+/// set on every game (for sets whose WDL was drawn from the score).
+fn cmd_noresult(out_dir: &str, inputs: &[String]) -> Result<(), String> {
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {}", out_dir, e))?;
+    let mut games = 0;
+    for input in inputs {
+        let name = std::path::Path::new(input).file_name().ok_or_else(|| format!("bad path {}", input))?;
+        let out = std::path::Path::new(out_dir).join(name);
+        if out.exists() {
+            return Err(format!("{} exists", out.display()));
+        }
+        let mut data = std::fs::read(input).map_err(|e| format!("{}: {}", input, e))?;
+        games += viri::set_extra(&mut data, viri::EXTRA_NO_RESULT).map_err(|e| format!("{}: {}", input, e))?;
+        std::fs::write(&out, &data).map_err(|e| format!("{}: {}", out.display(), e))?;
+    }
+    println!("noresult: {} games in {} files", games, inputs.len());
+    Ok(())
+}
+
 /// `incipit isample` output (FEN, white-relative score, best move, ...) to
 /// viriformat: one single-move game per position. These positions have no game
 /// result, so each gets W/D/L drawn from the WDL model P(win) = sigmoid((x - a) / b),
@@ -1812,6 +1833,8 @@ fn cmd_pgnmoves(inputs: &[String]) -> Result<(), String> {
 /// material / 58, as `wdlfit` and `calibrate`), using the raw fit of the set
 /// whose net and node count labelled them: in expectation the result says
 /// what the score says, and calibrating with the same fit is consistent.
+/// Every game also gets the no-result bit (viri::EXTRA_NO_RESULT), so a trainer can
+/// use the score alone.
 fn cmd_isample(a: &str, b: &str, seed: &str, out: &str, inputs: &[String]) -> Result<(), String> {
     let c = Calib::new(a, b, None)?;
     let mut st: u64 = seed.parse().map_err(|_| format!("bad seed {}", seed))?;
@@ -1856,9 +1879,11 @@ fn cmd_isample(a: &str, b: &str, seed: &str, out: &str, inputs: &[String]) -> Re
             };
             let wdl = if pos.stm == position::WHITE { stm_res } else { 2 - stm_res } as u8;
             counts[wdl as usize] += 1;
-            viri::Game { start: pos, wdl, moves: vec![(m, score)] }
-                .write(&mut w)
-                .map_err(|e| format!("{}: {}", out, e))?;
+            let mut game = Vec::with_capacity(40);
+            viri::Game { start: pos, wdl, moves: vec![(m, score)] }.write(&mut game).map_err(|e| e.to_string())?;
+            // The WDL above is drawn from the score, not played out.
+            viri::set_extra(&mut game, viri::EXTRA_NO_RESULT)?;
+            std::io::Write::write_all(&mut w, &game).map_err(|e| format!("{}: {}", out, e))?;
             n += 1;
         }
     }

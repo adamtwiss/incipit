@@ -15,6 +15,13 @@ pub const WDL_BLACK_WIN: u8 = 0;
 pub const WDL_DRAW: u8 = 1;
 pub const WDL_WHITE_WIN: u8 = 2;
 
+/// Bit of the packed board's last byte (marlinformat's spare `extra` byte,
+/// which readers ignore): the game has no real result, only scores. The WDL
+/// byte still holds a valid value. The other seven bits are reserved, written 0.
+pub const EXTRA_NO_RESULT: u8 = 1;
+/// Offset of the `extra` byte in a packed board.
+const EXTRA: usize = 31;
+
 const UNMOVED_ROOK: u8 = 6;
 
 /// Packs `pos` as a 32-byte marlinformat board.
@@ -82,6 +89,30 @@ impl Game {
         }
         w.write_all(&[0; 4])
     }
+}
+
+/// Sets `bits` in the `extra` byte of every game in a viriformat byte stream,
+/// keeping its other bits. Returns the number of games.
+pub fn set_extra(data: &mut [u8], bits: u8) -> Result<u64, String> {
+    let (mut i, mut games) = (0, 0);
+    while i < data.len() {
+        if i + 32 > data.len() {
+            return Err(format!("truncated board at byte {}", i));
+        }
+        data[i + EXTRA] |= bits;
+        i += 32;
+        loop {
+            if i + 4 > data.len() {
+                return Err(format!("unterminated game at byte {}", i));
+            }
+            i += 4;
+            if data[i - 4..i] == [0; 4] {
+                break;
+            }
+        }
+        games += 1;
+    }
+    Ok(games)
 }
 
 /// Counts (games, moves) in a viriformat byte stream, checking that every

@@ -564,3 +564,28 @@ fn pgn_unusable_results_rejected() {
     assert!(game("adjudication", "1-0") && game("normal", "1-0"));
     assert!(!game("normal", "0-1"));
 }
+
+/// The no-result bit changes byte 31 of each game's board and nothing else,
+/// keeps the other bits, and our readers and viriformat's still accept the file.
+#[test]
+fn no_result_bit() {
+    let start = Position::from_fen("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1").unwrap();
+    let m = start.parse_move("e2e4").unwrap();
+    let mut data = Vec::new();
+    for wdl in 0..3 {
+        Game { start, wdl, moves: vec![(m, 123)] }.write(&mut data).unwrap();
+    }
+    let before = data.clone();
+    data[31] = 0x80;
+    assert_eq!(viri::set_extra(&mut data, viri::EXTRA_NO_RESULT), Ok(3));
+    let changed: Vec<_> = (0..data.len()).filter(|&i| data[i] != before[i]).map(|i| (i, data[i])).collect();
+    assert_eq!(changed, vec![(31, 0x81), (71, 1), (111, 1)]);
+    let mut rd = std::io::Cursor::new(&data);
+    for wdl in 0..3u8 {
+        let g = viriformat::dataformat::Game::deserialise_from(&mut rd, Vec::new()).unwrap();
+        let want =
+            [viriformat::dataformat::WDL::Loss, viriformat::dataformat::WDL::Draw, viriformat::dataformat::WDL::Win];
+        assert!(g.outcome() == want[wdl as usize]);
+    }
+    assert!(viri::set_extra(&mut data[..50].to_vec(), 1).is_err());
+}
