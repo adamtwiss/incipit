@@ -618,7 +618,7 @@ impl Searcher {
             root_node_counts: Box::new([[0; 64]; 64]),
             stats: Stats::default(),
             acc: vec![Acc::new(); MAX_PLY + 8],
-            lazy: vec![LazyAcc { pos: Position::empty(), m: 0, state: ACC_DONE }; MAX_PLY + 8],
+            lazy: vec![LazyAcc::empty(); MAX_PLY + 8],
             eval_scratch: nnue::Scratch::new(),
             root_pos: Position::empty(),
             refresh_cache: nnue::RefreshCache::new(),
@@ -834,8 +834,8 @@ impl Searcher {
         if cfg!(feature = "hce") {
             return; // bootstrap build: no NNUE, skip accumulator updates
         }
-        debug_assert!(self.lazy[ply].pos.hash == pos.hash);
-        self.lazy[ply + 1] = LazyAcc { pos: *child, m, state: ACC_UPDATE };
+        debug_assert!(!self.lazy[ply].pos.is_null() && unsafe { (*self.lazy[ply].pos).hash } == pos.hash);
+        self.lazy[ply + 1] = LazyAcc { pos: child as *const Position, m, state: ACC_UPDATE };
     }
 
     /// Brings the accumulator at `ply` up to date, applying the pending
@@ -855,9 +855,13 @@ impl Searcher {
         }
         for p in q + 1..=ply {
             let (a, b) = self.acc.split_at_mut(p);
-            let l = &self.lazy[p];
+            let l = self.lazy[p];
             if l.state == ACC_UPDATE {
-                b[0].update_from(&a[p - 1], &self.lazy[p - 1].pos, &l.pos, l.m, &mut self.refresh_cache);
+                // SAFETY: every active ancestor ply's `Position` lives on the
+                // search call stack until its recursive call returns.
+                let parent_pos = unsafe { &*self.lazy[p - 1].pos };
+                let child_pos = unsafe { &*l.pos };
+                b[0].update_from(&a[p - 1], parent_pos, child_pos, l.m, &mut self.refresh_cache);
             } else {
                 b[0].copy_from(&a[p - 1]);
             }
@@ -1034,7 +1038,7 @@ impl Searcher {
         self.pt.last_pv2 = (0, 0);
         self.seldepth = 0;
         self.acc[0].refresh(root);
-        self.lazy[0] = LazyAcc { pos: *root, m: 0, state: ACC_DONE };
+        self.lazy[0] = LazyAcc { pos: root as *const Position, m: 0, state: ACC_DONE };
         self.pt.last_info.0 = 0;
         self.pt.hit_seen = false;
         self.root_pos = *root;
@@ -1750,7 +1754,7 @@ impl Searcher {
                 let mut child = *pos;
                 child.make_null();
                 self.tt.prefetch(child.hash);
-                self.lazy[ply + 1] = LazyAcc { pos: child, m: 0, state: ACC_COPY };
+                self.lazy[ply + 1] = LazyAcc { pos: &child as *const Position, m: 0, state: ACC_COPY };
                 self.stack[ply].mv = 0;
                 self.stack[ply].cont_idx = 0;
                 self.stack[ply].midx = 1;
@@ -1901,7 +1905,7 @@ impl Searcher {
         } else {
             stage = STAGE_NOISY;
             pos.gen(&mut list, GEN_NOISY | GEN_UNDERPROMO);
-            self.score_moves(pos, list.as_slice(), &mut scores, 0, killers, prev1, prev2, prev4, threats);
+            self.score_noisy(pos, list.as_slice(), &mut scores);
         }
         let mut best_score = -INF;
         let mut best_move = 0;
@@ -1931,31 +1935,9 @@ impl Searcher {
                 }
                 stage += 1;
                 if stage == STAGE_NOISY {
-                    n = self.gen_stage(
-                        pos,
-                        &mut list,
-                        &mut scores,
-                        GEN_NOISY | GEN_UNDERPROMO,
-                        tt_move,
-                        killers,
-                        prev1,
-                        prev2,
-                        prev4,
-                        threats,
-                    );
+                    n = self.gen_noisy(pos, &mut list, &mut scores, tt_move);
                 } else if !skip_quiets {
-                    n = self.gen_stage(
-                        pos,
-                        &mut list,
-                        &mut scores,
-                        GEN_QUIET,
-                        tt_move,
-                        killers,
-                        prev1,
-                        prev2,
-                        prev4,
-                        threats,
-                    );
+                    n = self.gen_quiet(pos, &mut list, &mut scores, tt_move, killers, prev1, prev2, prev4, threats);
                 }
                 compacted = false;
                 continue;
@@ -1985,18 +1967,7 @@ impl Searcher {
                     scores.as_mut_slice().swap(i, from);
                     stage = STAGE_QUIET;
                     if !skip_quiets {
-                        n = self.gen_stage(
-                            pos,
-                            &mut list,
-                            &mut scores,
-                            GEN_QUIET,
-                            tt_move,
-                            killers,
-                            prev1,
-                            prev2,
-                            prev4,
-                            threats,
-                        );
+                        n = self.gen_quiet(pos, &mut list, &mut scores, tt_move, killers, prev1, prev2, prev4, threats);
                     }
                     continue;
                 }
@@ -2456,18 +2427,39 @@ impl Searcher {
         }
     }
 
-    /// Appends the moves of the kinds `want` (all but the TT move) to the
-    /// list, scored; returns the new length. The list has not been
-    /// compacted (that only happens in the last stage), so every entry up
-    /// to its length is scored.
+    /// Removes `tt_move` from `list[old..]` if present, preserving generation order.
+    #[inline(always)]
+    fn strip_tt(list: &mut MoveList, old: usize, tt_move: Move) {
+        let len = list.len();
+        if let Some(rel) = list.as_slice()[old..len].iter().position(|&m| m == tt_move) {
+            let idx = old + rel;
+            list.as_mut_slice().copy_within(idx + 1..len, idx);
+            list.truncate(len - 1);
+        }
+    }
+
+    /// Appends noisy moves and underpromotions (excluding `tt_move`), scored.
+    #[inline]
+    fn gen_noisy(&self, pos: &Position, list: &mut MoveList, scores: &mut Stack256<i32>, tt_move: Move) -> usize {
+        let old = list.len();
+        debug_assert_eq!(scores.len(), old);
+        pos.gen(list, GEN_NOISY | GEN_UNDERPROMO);
+        if tt_move != 0 && is_noisy(tt_move) {
+            Self::strip_tt(list, old, tt_move);
+        }
+        let n = list.len();
+        self.score_noisy(pos, &list.as_slice()[old..n], scores);
+        n
+    }
+
+    /// Appends quiet moves (excluding `tt_move`), scored.
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    fn gen_stage(
+    fn gen_quiet(
         &self,
         pos: &Position,
         list: &mut MoveList,
         scores: &mut Stack256<i32>,
-        want: u8,
         tt_move: Move,
         killers: [Move; 2],
         prev1: usize,
@@ -2477,15 +2469,12 @@ impl Searcher {
     ) -> usize {
         let old = list.len();
         debug_assert_eq!(scores.len(), old);
-        let mut tmp = MoveList::new();
-        pos.gen(&mut tmp, want);
-        for k in 0..tmp.len() {
-            if tmp[k] != tt_move {
-                list.push(tmp[k]);
-            }
+        pos.gen(list, GEN_QUIET);
+        if tt_move != 0 && !is_noisy(tt_move) {
+            Self::strip_tt(list, old, tt_move);
         }
         let n = list.len();
-        self.score_moves(pos, &list.as_slice()[old..n], scores, tt_move, killers, prev1, prev2, prev4, threats);
+        self.score_quiet(pos, &list.as_slice()[old..n], scores, killers, prev1, prev2, prev4, threats);
         n
     }
 
@@ -2524,19 +2513,45 @@ impl Searcher {
     }
 
     #[inline]
+    fn score_noisy(&self, pos: &Position, moves: &[Move], scores: &mut Stack256<i32>) {
+        for &m in moves {
+            let ct = pos.captured_type(m);
+            let pc = pos.board[mfrom(m)] as usize;
+            let base = see_vals()[ct.min(5)] * 16 * (ct < 6) as i32
+                + if is_promo(m) && promo_pt(m) == QUEEN { 8000 } else { 0 }
+                + self.capt[pc][mto(m)][ct] as i32 / tp(P::CapOrdDiv);
+            let score = if is_promo(m) && promo_pt(m) != QUEEN {
+                // Underpromotions last: the queen promotion of the same
+                // pawn is nearly always at least as good, and a negative
+                // score lets them be reduced like losing captures.
+                -(1 << 29) + base
+            } else {
+                // Scored as a good capture; the move loop runs the
+                // exchange evaluation when the move is picked and
+                // demotes a losing one by 1 << 29, so captures that are
+                // never reached are never evaluated.
+                (1 << 28) + base
+            };
+            scores.push(score);
+        }
+    }
+
+    #[inline]
     #[allow(clippy::too_many_arguments)]
-    fn score_moves(
+    fn score_quiet(
         &self,
         pos: &Position,
         moves: &[Move],
         scores: &mut Stack256<i32>,
-        tt_move: Move,
         killers: [Move; 2],
         prev1: usize,
         prev2: usize,
         prev4: usize,
         threats: u64,
     ) {
+        if moves.is_empty() {
+            return;
+        }
         // Squares from which each piece type of ours gives direct check to
         // the enemy king, with the current occupancy (a slider moving along
         // its own line towards or away from the king is missed; rare). Four
@@ -2551,27 +2566,7 @@ impl Searcher {
             [0; 6]
         };
         for &m in moves {
-            let score = if m == tt_move {
-                1 << 30
-            } else if is_noisy(m) {
-                let ct = pos.captured_type(m);
-                let pc = pos.board[mfrom(m)] as usize;
-                let base = see_vals()[ct.min(5)] * 16 * (ct < 6) as i32
-                    + if is_promo(m) && promo_pt(m) == QUEEN { 8000 } else { 0 }
-                    + self.capt[pc][mto(m)][ct] as i32 / tp(P::CapOrdDiv);
-                if is_promo(m) && promo_pt(m) != QUEEN {
-                    // Underpromotions last: the queen promotion of the same
-                    // pawn is nearly always at least as good, and a negative
-                    // score lets them be reduced like losing captures.
-                    -(1 << 29) + base
-                } else {
-                    // Scored as a good capture; the move loop runs the
-                    // exchange evaluation when the move is picked and
-                    // demotes a losing one by 1 << 29, so captures that are
-                    // never reached are never evaluated.
-                    (1 << 28) + base
-                }
-            } else if m == killers[0] {
+            let score = if m == killers[0] {
                 (1 << 27) + 2
             } else if m == killers[1] {
                 (1 << 27) + 1
@@ -2828,7 +2823,7 @@ mod tests {
         let threats = pos.attacks_by(BLACK);
         s.hist[WHITE][th(threats, mfrom(mate), mto(mate))][mfrom(mate)][mto(mate)] = 16000;
         s.acc[1].refresh(&pos);
-        s.lazy[1] = LazyAcc { pos, m: 0, state: ACC_DONE };
+        s.lazy[1] = LazyAcc { pos: &pos as *const Position, m: 0, state: ACC_DONE };
         let raw = s.evaluate(&pos, 1);
         let alpha = s.corrected(&pos, raw, 0, 0) + tp(P::FutBase) + tp(P::FutMul);
         let score = s.negamax(&pos, alpha, INF, 1, 1, false);
@@ -2846,7 +2841,7 @@ mod tests {
         let pos = Position::from_fen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1").unwrap();
         s.killers[1] = [pos.parse_move("d1d8").unwrap(), 0];
         s.acc[1].refresh(&pos);
-        s.lazy[1] = LazyAcc { pos, m: 0, state: ACC_DONE };
+        s.lazy[1] = LazyAcc { pos: &pos as *const Position, m: 0, state: ACC_DONE };
         let alpha = MATE - 10;
         assert_eq!(s.negamax(&pos, alpha, alpha + 1, 2, 1, false), MATE - 2);
     }
@@ -2962,11 +2957,23 @@ mod tests {
 
 /// A ply's accumulator: computed, or waiting for an update from its parent's
 /// by the move that led to `pos`, or for a copy of it (null move).
+/// Stores a pointer to the active stack frame's `Position` instead of copying
+/// the ~192-byte struct at every node; valid while that ply's call is active.
 #[derive(Clone, Copy)]
 struct LazyAcc {
-    pos: Position,
+    pos: *const Position,
     m: Move,
     state: u8,
+}
+
+// SAFETY: `LazyAcc::pos` is only dereferenced on the owning `Searcher`'s thread
+// while the referenced stack `Position` is alive; between searches it is never read.
+unsafe impl Send for LazyAcc {}
+
+impl LazyAcc {
+    const fn empty() -> Self {
+        LazyAcc { pos: std::ptr::null(), m: 0, state: ACC_DONE }
+    }
 }
 
 const ACC_DONE: u8 = 0;

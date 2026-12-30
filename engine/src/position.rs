@@ -147,6 +147,11 @@ impl<T: Copy> Stack256<T> {
         self.len
     }
     #[inline(always)]
+    pub fn truncate(&mut self, len: usize) {
+        debug_assert!(len <= self.len);
+        self.len = len;
+    }
+    #[inline(always)]
     pub fn as_slice(&self) -> &[T] {
         // SAFETY: items[..len] were written by push.
         unsafe { std::slice::from_raw_parts(self.items.as_ptr().cast(), self.len) }
