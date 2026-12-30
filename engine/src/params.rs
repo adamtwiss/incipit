@@ -361,6 +361,12 @@ params! {
     // gets its full-window search one ply shallower, from depth PvFhDepth.
     PvFhDepth = "PvFhDepth", 6, 2, 20, 1;
     UsePvFhShallow = "UsePvFhShallow", 1, 0, 1, 0;
+    // The log-shaped LMR table flattens out at high depth, while reduced
+    // searches there beat alpha ever more rarely: one more ply of reduction
+    // for every LmrDeepDiv plies of depth above LmrDeepStart, below the root.
+    LmrDeepStart = "LmrDeepStart", 10, 6, 20, 1;
+    LmrDeepDiv = "LmrDeepDiv", 4, 2, 10, 1;
+    UseLmrDeep = "UseLmrDeep", 1, 0, 1, 0;
 }
 
 /// A feature switch (a step-0 parameter) is on.

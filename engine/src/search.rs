@@ -2180,6 +2180,9 @@ impl Searcher {
                 let mut r = 0;
                 if on(P::UseLmr) && depth >= tp(P::LmrMinDepth) && legal > 1 + root as i32 {
                     r = self.lmr[depth.min(63) as usize][legal.min(63) as usize];
+                    if on(P::UseLmrDeep) && !root {
+                        r += (depth - tp(P::LmrDeepStart)).max(0) / tp(P::LmrDeepDiv);
+                    }
                     // Good captures are reduced too, one ply less than quiets
                     // and losing captures; capture history then adjusts.
                     if !quiet && mscore >= 0 {
