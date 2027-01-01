@@ -486,6 +486,23 @@ fn main() {
                 datagen::isample(threads as usize, prefix, nodes, seconds, pm, num(7).unwrap_or(0));
                 return;
             }
+            "statevals" => {
+                // Appends the static eval (side to move, as `isample` writes it) and a ply of 0
+                // to each tab-separated line of stdin that starts with a FEN.
+                use std::io::{BufRead, Write};
+                let out = std::io::stdout();
+                let mut w = std::io::BufWriter::with_capacity(1 << 20, out.lock());
+                let (mut acc, mut scr) = (nnue::Acc::new(), nnue::Scratch::new());
+                for line in std::io::stdin().lock().lines() {
+                    let line = line.expect("read stdin");
+                    let fen = line.split('\t').next().unwrap();
+                    let pos = position::Position::from_fen(fen).unwrap_or_else(|| panic!("bad FEN {}", fen));
+                    acc.refresh(&pos);
+                    writeln!(w, "{}\t{}\t0", line, nnue::evaluate(&acc, &pos, &mut scr)).expect("write stdout");
+                }
+                w.flush().expect("write stdout");
+                return;
+            }
             "l1perm" if args.len() >= 5 => {
                 if let Err(e) = nnue::l1perm(&args[2], &args[3], &args[4]) {
                     eprintln!("error: {}", e);

@@ -140,6 +140,7 @@ usage:
       --permute FILE       FT neuron order (hidden-layer nets; from the engine's l1perm)
   datatools net-info <file.nnue> ...          show a network's header
   datatools fens <count> <seed> <file.vf> ... sample undecided positions across game phases
+  datatools quietfens <min ply> <in.vf>     quiet played positions: FEN, white-relative score, move
   datatools posfens <in.vf>                 per scored position, in file order: FEN and stored
                                               white-relative score (TSV), for relabelling
   datatools setscores <scores.txt> <out_dir> <in.vf>
@@ -179,6 +180,7 @@ fn main() {
         Some("net-info") if args.len() >= 3 => cmd_net_info(&args[2..]),
         Some("fens") if args.len() >= 5 => cmd_fens(&args[2], &args[3], &args[4..]),
         Some("posfens") if args.len() == 3 => cmd_posfens(&args[2]),
+        Some("quietfens") if args.len() == 4 => cmd_quietfens(&args[2], &args[3]),
         Some("setscores") if args.len() == 5 => cmd_setscores(&args[2], &args[3], &args[4]),
         Some("pgnmoves") if args.len() >= 3 => cmd_pgnmoves(&args[2..]),
         Some("noresult") if args.len() >= 4 => cmd_noresult(&args[2], &args[3..]),
@@ -392,6 +394,32 @@ fn cmd_posfens(input: &str) -> Result<(), String> {
             if let Err(e) = writeln!(w, "{}\t{}", pos.to_fen(), score) {
                 err = Some(e.to_string());
             }
+        }
+    })
+    .map_err(|e| format!("{}: {}", input, e))?;
+    if let Some(e) = err {
+        return Err(e);
+    }
+    w.flush().map_err(|e| e.to_string())
+}
+
+/// Played positions in the form `incipit isample` writes its samples (FEN, white-relative score, move), with
+/// the same filters: not in check, quiet move, no mate score; and from game ply `min_ply` on.
+/// `incipit statevals` adds the static eval.
+fn cmd_quietfens(min_ply: &str, input: &str) -> Result<(), String> {
+    let min_ply: i32 = min_ply.parse().map_err(|_| format!("bad ply {}", min_ply))?;
+    let data = std::fs::read(input).map_err(|e| format!("{}: {}", input, e))?;
+    let mut w = std::io::BufWriter::with_capacity(1 << 20, std::io::stdout().lock());
+    let mut err = None;
+    viri::for_each_position(&data, |pos, m, score, _wdl| {
+        let ply = 2 * (pos.fullmove as i32 - 1) + (pos.stm != position::WHITE) as i32;
+        // 28000: below every mate and tablebase score.
+        let skip = score == viri::NO_SCORE || (score as i32).abs() >= 28000 || pos.checkers != 0;
+        if skip || ply < min_ply || position::is_noisy(m) || err.is_some() {
+            return;
+        }
+        if let Err(e) = writeln!(w, "{}\t{}\t{}", pos.to_fen(), score, pos.move_uci(m)) {
+            err = Some(e.to_string());
         }
     })
     .map_err(|e| format!("{}: {}", input, e))?;
